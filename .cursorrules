@@ -67,3 +67,21 @@ Welcome to the **Kapila Project** (Hotel Inventory & Store Management System). U
 - **Control Elements**: Use custom components like `<Btn>`, `<Input>`, `<Select>`, and `<Pagination>` from `frontend/src/components/` to preserve style consistency.
 - **Offline Prefilling**: Leverage loaded contextual data (like `stocks` context) for intelligent autocomplete suggestions to minimize repetitive network roundtrips.
 - **Code Rules**: No backwards-compat shims — just change the code. No comments unless the WHY is non-obvious. Prefer editing existing files over creating new ones.
+
+## 7. AI & OCR Capabilities
+- **Provider**: We use **Anthropic (Claude 3.5 Sonnet)** for all AI tasks (OCR parsing, Voice Transcription, and structuring text).
+- **Service**: AI processing logic is centralized in `backend/services/localAI.js`. Never introduce Gemini APIs or other LLMs without explicit instruction.
+
+## 8. Code Intelligence & GitNexus
+- **Mandatory Impact Analysis**: Before modifying any core function, class, or method, you MUST run impact analysis (e.g., `codegraph_impact`) to assess the blast radius. Do not guess what will break.
+- **Risk Assessment**: If GitNexus reports a HIGH or CRITICAL risk for an edit, you MUST warn the developer before proceeding.
+- **Refactoring**: Never use naive find-and-replace to rename symbols. Always use AST-aware tools or `codegraph` tools that understand the call graph.
+- **Pre-commit Checks**: Run `detect_changes()` to ensure your edits only affect the expected execution flows.
+
+## 9. Database Objects & Architecture
+- **Schema Reference**: Always refer to `docs/DATABASE_SCHEMA.md` and `backend/db/schema.sql` for the definitive structure of every table, index, trigger, and function.
+- **Strict Guidelines**: 
+  - **Tables**: Must be plural and defined in migrations. Include audit columns (`created_at`, `updated_at`, `created_by`, `updated_by`).
+  - **Indexes**: Must follow the naming pattern `idx_<table_name>_<column_name>`. Mandatory for foreign keys.
+  - **Functions/Triggers**: Name using `fn_<action>_<entity>` and `trg_<table_name>_<action>`. Use triggers sparingly, mainly for audit logs and `updated_at` timestamps.
+- **Syncing GitNexus**: Whenever you run a new migration to modify any database object, you MUST regenerate `backend/db/schema.sql` using `pg_dump` and commit it so that GitNexus and AI agents remain aware of the new schema.
