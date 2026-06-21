@@ -85,3 +85,13 @@ Welcome to the **Kapila Project** (Hotel Inventory & Store Management System). U
   - **Indexes**: Must follow the naming pattern `idx_<table_name>_<column_name>`. Mandatory for foreign keys.
   - **Functions/Triggers**: Name using `fn_<action>_<entity>` and `trg_<table_name>_<action>`. Use triggers sparingly, mainly for audit logs and `updated_at` timestamps.
 - **Syncing GitNexus**: Whenever you run a new migration to modify any database object, you MUST regenerate `backend/db/schema.sql` using `pg_dump` and commit it so that GitNexus and AI agents remain aware of the new schema.
+
+## 10. Application Logic & Clean Code Standards
+- **Standard**: All business logic must conform to the strict Service-Oriented Architecture described in `docs/LOGIC_STANDARDS.md`.
+- **Backend (Node.js/Express)**:
+  - **Thin Controllers**: Controllers must NOT contain complex business logic or raw database queries. They exclusively handle HTTP parsing, Zod validation, and invoking services.
+  - **Fat Services**: All domain logic, rules (e.g., deducting stock, calculating expiry), and transactions reside strictly in the `backend/services/` layer.
+- **Frontend (React)**:
+  - Complex logic must be decoupled from UI components using Custom Hooks.
+  - Optimize renders with `useMemo` and `useCallback` where applicable.
+- **Typing & GitNexus Semantic Indexing**: Core functions and services MUST use JSDoc annotations to declare parameter and return types. This is essential for GitNexus to accurately index the codebase's logic connections.
