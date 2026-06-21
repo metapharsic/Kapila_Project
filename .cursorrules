@@ -95,3 +95,9 @@ Welcome to the **Kapila Project** (Hotel Inventory & Store Management System). U
   - Complex logic must be decoupled from UI components using Custom Hooks.
   - Optimize renders with `useMemo` and `useCallback` where applicable.
 - **Typing & GitNexus Semantic Indexing**: Core functions and services MUST use JSDoc annotations to declare parameter and return types. This is essential for GitNexus to accurately index the codebase's logic connections.
+
+## 11. Testing & Verification
+- **Testing Standard**: All new UI components, backend routes, and database tables MUST have accompanying tests as per `docs/TESTING_STRATEGY.md`.
+- **Frontend**: Use Playwright (`frontend/tests/e2e/`) to test Sidebar navigation, Forms, and UI states.
+- **Backend & Database**: Use Jest/Supertest (`backend/tests/`) to verify API connectivity and ensure that data is correctly inserted/synced across relational tables and triggers.
+- **Test First**: Never merge a new business logic service without writing a test to verify its database mutations.
