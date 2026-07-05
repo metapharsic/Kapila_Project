@@ -68,6 +68,7 @@ export default function StockScreen() {
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerPage, setLedgerPage] = useState(1);
   const [ledgerTotal, setLedgerTotal] = useState(0);
+  const [ledgerFilters, setLedgerFilters] = useState({ type: "", q: "", date_from: "", date_to: "" });
   const [insightsData, setInsightsData] = useState(null);
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [chartItem, setChartItem] = useState("");
@@ -78,12 +79,25 @@ export default function StockScreen() {
     setLedgerLoading(true);
     try {
       const p = params.page || ledgerPage;
-      const res = await api.stock.ledger({ page: p, limit: LIMIT });
+      const mergedFilters = { ...ledgerFilters, ...params.filters };
+      const res = await api.stock.ledger({ page: p, limit: LIMIT, ...mergedFilters });
       setLedgerData(res.data || []);
       setLedgerTotal(res.total || 0);
       setLedgerPage(p);
+      if (params.filters) setLedgerFilters(mergedFilters);
     } catch {}
     setLedgerLoading(false);
+  };
+
+  const exportLedgerCSV = () => {
+    const headers = ["date", "item_code", "name", "type", "qty", "unit", "price", "value", "detail"];
+    const rows = ledgerData.map((r) =>
+      headers.map((h) => (r[h] !== undefined && r[h] !== null ? `"${String(r[h]).replace(/"/g, '""')}"` : '""')).join(",")
+    );
+    const blob = new Blob([headers.join(",") + "\n" + rows.join("\n")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = `kapila_ledger_${today()}.csv`; a.click();
+    URL.revokeObjectURL(url);
   };
 
   const loadInsights = async () => {
@@ -618,13 +632,16 @@ export default function StockScreen() {
           )}
 
           {activeTab === "ledger" && (
-            <LedgerTab 
-              ledgerLoading={ledgerLoading} 
-              ledgerData={ledgerData} 
+            <LedgerTab
+              ledgerLoading={ledgerLoading}
+              ledgerData={ledgerData}
               ledgerPage={ledgerPage}
               ledgerTotal={ledgerTotal}
               limit={LIMIT}
               onPage={(p) => loadLedger({ page: p })}
+              filters={ledgerFilters}
+              onFilterChange={(next) => loadLedger({ page: 1, filters: next })}
+              onExport={exportLedgerCSV}
             />
           )}
 

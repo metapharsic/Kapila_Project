@@ -8,6 +8,7 @@ import { ChevronLeft, ShoppingCart, TrendingUp, Package, Clock, X, Receipt, Acti
 import { useBreakpoint } from "../styles/responsive";
 
 import { NewStockEntryForm } from "../components/StockMaster/NewStockEntryForm";
+import { poStatusStyle } from "../utils/poStatus";
 
 export default function StoreManagerStockPurchase() {
   const { stocks, refreshStockNames, setCurrentScreen } = useAppContext();
@@ -123,8 +124,18 @@ export default function StoreManagerStockPurchase() {
           </button>
           <div style={{ width: 1, height: 24, backgroundColor: 'rgba(255,255,255,0.2)' }} />
           <h1 style={{ color: 'white', fontSize: '18px', fontWeight: 600, margin: 0 }}>
-            Purchase Order
+            Receive Stock
           </h1>
+          <button
+            onClick={() => setCurrentScreen('pos')}
+            style={{
+              marginLeft: 'auto', background: 'none', border: '1px solid rgba(255,255,255,0.2)',
+              color: 'rgba(255,255,255,0.85)', padding: '6px 12px', borderRadius: '6px',
+              cursor: 'pointer', fontSize: '13px', fontWeight: 600,
+            }}
+          >
+            View All Purchase Orders →
+          </button>
         </div>
       </header>
 
@@ -280,15 +291,15 @@ export default function StoreManagerStockPurchase() {
 
                   <div style={{ display: "flex", gap: 32 }}>
                     <div>
-                      <p style={{ margin: 0, fontSize: 12, color: "#64748B", fontWeight: 600 }}>Created Date</p>
+                      <p style={{ margin: 0, fontSize: 12, color: "#64748B", fontWeight: 600 }}>PO Date</p>
                       <p style={{ margin: "4px 0 0", fontSize: 14, color: "#0F172A", fontWeight: 500 }}>{poDetails.date}</p>
                     </div>
                     <div>
                       <p style={{ margin: 0, fontSize: 12, color: "#64748B", fontWeight: 600 }}>Status</p>
-                      <span style={{ 
+                      <span style={{
                         display: "inline-block", marginTop: 4,
-                        background: poDetails.status === "Received" ? "#D1FAE5" : poDetails.status === "Sent" ? "#FEF3C7" : "#F1F5F9",
-                        color: poDetails.status === "Received" ? "#047857" : poDetails.status === "Sent" ? "#D97706" : "#475569",
+                        background: poStatusStyle(poDetails.status).bg,
+                        color: poStatusStyle(poDetails.status).text,
                         fontSize: 12, fontWeight: 600, padding: "2px 8px", borderRadius: 12
                       }}>
                         {poDetails.status}
@@ -307,15 +318,17 @@ export default function StoreManagerStockPurchase() {
                       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
                         <thead>
                           <tr style={{ background: "#F8FAFC", borderBottom: "1px solid #E2E8F0" }}>
+                            <th style={{ padding: "10px 16px", textAlign: "left", color: "#64748B", fontWeight: 600 }}>Item Code</th>
                             <th style={{ padding: "10px 16px", textAlign: "left", color: "#64748B", fontWeight: 600 }}>Item</th>
                             <th style={{ padding: "10px 16px", textAlign: "left", color: "#64748B", fontWeight: 600 }}>Qty</th>
-                            <th style={{ padding: "10px 16px", textAlign: "right", color: "#64748B", fontWeight: 600 }}>Rate</th>
+                            <th style={{ padding: "10px 16px", textAlign: "right", color: "#64748B", fontWeight: 600 }}>Unit Price</th>
                             <th style={{ padding: "10px 16px", textAlign: "right", color: "#64748B", fontWeight: 600 }}>Total</th>
                           </tr>
                         </thead>
                         <tbody>
                           {(poDetails.items || []).map((it, idx) => (
                             <tr key={idx} style={{ borderBottom: "1px solid #F1F5F9" }}>
+                              <td style={{ padding: "10px 16px", color: "#3B82F6", fontSize: 12, fontWeight: 600 }}>{it.item_code || "—"}</td>
                               <td style={{ padding: "10px 16px", color: "#0F172A", fontWeight: 500 }}>{it.name}</td>
                               <td style={{ padding: "10px 16px", color: "#475569" }}>{it.qty} <span style={{ fontSize: 12 }}>{it.unit}</span></td>
                               <td style={{ padding: "10px 16px", textAlign: "right", color: "#475569" }}>₹{parseFloat(it.price).toFixed(2)}</td>

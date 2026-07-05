@@ -5,7 +5,7 @@ import * as api from '../api';
 import {
   Package, ShoppingCart, ClipboardList, FileText,
   AlertTriangle, Clock, TrendingDown, CloudOff, CloudLightning,
-  PlusCircle, Activity, MessageSquare, Sparkles
+  PlusCircle, Activity, MessageSquare, Sparkles, Bell, Send
 } from 'lucide-react';
 import Card from '../components/Card';
 import Btn from '../components/Btn';
@@ -24,8 +24,16 @@ const MODULE_CARDS = [
   {
     id: 'store_manager_stock_purchase',
     icon: <ShoppingCart size={28} />,
-    title: 'Purchase Order',
+    title: 'Receive Stock',
     description: 'Record new stock purchases, scan receipts, and update supplier information.',
+    accentColor: COLORS.warning,
+    bgAccent: 'rgba(245, 158, 11, 0.1)',
+  },
+  {
+    id: 'pos',
+    icon: <FileText size={28} />,
+    title: 'Purchase Orders',
+    description: 'Same Purchase Orders window as admin — create, approve, mark sent/received, print.',
     accentColor: COLORS.warning,
     bgAccent: 'rgba(245, 158, 11, 0.1)',
   },
@@ -86,6 +94,23 @@ export default function StoreManagerHome() {
   // Adhoc vs Routine indent breakdown
   const [adhocSummary, setAdhocSummary] = useState(null);
 
+  // High-value alert count (last 7 days)
+  const [highValueAlertCount, setHighValueAlertCount] = useState(0);
+
+  // Toast — replaces native alert() for consistency with the rest of the app
+  const [toast, setToast] = useState('');
+  const flash = (text) => { setToast(text); setTimeout(() => setToast(''), 4000); };
+
+  // Recent Alerts (notifications) — high-value + anomaly
+  const [alerts, setAlerts] = useState([]);
+  const [loadingAlerts, setLoadingAlerts] = useState(true);
+
+  // Day-close digest quick action
+  const [departments, setDepartments] = useState([]);
+  const [digestDept, setDigestDept] = useState('');
+  const [sendingDigest, setSendingDigest] = useState(false);
+  const [digestMsg, setDigestMsg] = useState('');
+
   useEffect(() => {
     const checkOffline = () => {
       const q1 = JSON.parse(localStorage.getItem('kapila_offline_stock') || '[]');
@@ -119,6 +144,7 @@ export default function StoreManagerHome() {
           setExpiringCount(d.expiring_soon_count || 0);
           setTodayIssuances(d.today_issuances || 0);
           setTodayStockEntries(d.today_stock_entries || 0);
+          setHighValueAlertCount(d.high_value_alert_count || 0);
           setRecentActivity(d.recent_activity || []);
           setIssuanceTrend(d.issuance_trend || []);
         }
@@ -170,11 +196,51 @@ export default function StoreManagerHome() {
       }
     };
 
+    const loadAlerts = async () => {
+      setLoadingAlerts(true);
+      try {
+        const res = await api.notifications.list();
+        if (res.success) setAlerts(res.data || []);
+      } catch (err) {
+        console.error("Failed to load alerts", err);
+      }
+      setLoadingAlerts(false);
+    };
+
+    const loadDepartments = async () => {
+      try {
+        const res = await api.departments.list();
+        if (res.success) {
+          const depts = res.data || [];
+          setDepartments(depts);
+          if (depts.length) setDigestDept(depts[0].name);
+        }
+      } catch (err) {
+        console.error("Failed to load departments", err);
+      }
+    };
+
     loadDashboard();
     loadBriefing();
     loadLatestHandoff();
     loadAdhocSummary();
+    loadAlerts();
+    loadDepartments();
   }, []);
+
+  const handleSendDayDigest = async () => {
+    if (!digestDept) return;
+    setSendingDigest(true);
+    setDigestMsg('');
+    try {
+      const res = await api.indents.closeDay({ dept: digestDept });
+      setDigestMsg(res.message || 'Digest sent ✓');
+    } catch (err) {
+      setDigestMsg('Failed: ' + err.message);
+    }
+    setSendingDigest(false);
+    setTimeout(() => setDigestMsg(''), 4000);
+  };
 
   const handleSaveHandoff = async () => {
     setNoteSaving(true);
@@ -208,6 +274,16 @@ export default function StoreManagerHome() {
       display: 'flex',
       flexDirection: 'column',
     }}>
+      {toast && (
+        <div style={{
+          position: 'fixed', top: 16, right: 16, zIndex: 1000,
+          background: '#0F172A', color: '#fff', padding: '10px 16px',
+          borderRadius: 8, fontSize: 13, fontWeight: 600, boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+          maxWidth: 340,
+        }}>
+          {toast}
+        </div>
+      )}
       {/* Header */}
       <header style={{
         backgroundColor: '#ffffff',
@@ -348,6 +424,15 @@ export default function StoreManagerHome() {
               </div>
               <div style={{ fontSize: '28px', fontWeight: 700, color: COLORS.text }}>
                 {loading ? '-' : todayStockEntries}
+              </div>
+            </Card>
+
+            <Card style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '8px', borderLeft: `4px solid ${COLORS.danger}`, background: '#ffffff' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: COLORS.muted, fontSize: '13px', fontWeight: 600 }}>
+                <AlertTriangle size={16} color={COLORS.danger} /> High Value Alerts (7d)
+              </div>
+              <div style={{ fontSize: '28px', fontWeight: 700, color: COLORS.text }}>
+                {loading ? '-' : highValueAlertCount}
               </div>
             </Card>
           </div>
@@ -522,13 +607,13 @@ export default function StoreManagerHome() {
                             api.purchaseOrders.autoDraft(alert.preferred_supplier_id)
                               .then(res => {
                                 if (res.success) {
-                                  alert(`Draft PO created: ${res.data.po_number}`);
+                                  flash(`Draft PO created: ${res.data.po_number} — routed for approval ✓`);
                                   setCurrentScreen('store_manager_stock_purchase');
                                 }
                               })
                               .catch(err => {
                                 console.error(err);
-                                alert("Failed to draft PO: " + err.message);
+                                flash("Failed to draft PO: " + err.message);
                               });
                           }}
                           style={{ padding: '8px 12px', fontSize: '12px', height: '36px', minHeight: '36px', background: COLORS.brand, borderColor: COLORS.brand, color: '#ffffff' }}
@@ -756,6 +841,67 @@ export default function StoreManagerHome() {
                   <div style={{ fontSize: '13px', color: COLORS.muted }}>No recent activity found.</div>
                 )}
               </div>
+            </Card>
+
+            <Card style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px', background: '#ffffff', border: '1px solid #e2e8f0' }}>
+              <h3 style={{ fontSize: '14px', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 6, color: COLORS.text }}>
+                <Bell size={16} color={COLORS.danger} /> Recent Alerts
+              </h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: 220, overflowY: 'auto' }}>
+                {loadingAlerts ? (
+                  <div style={{ fontSize: '13px', color: COLORS.muted }}>Loading alerts...</div>
+                ) : alerts.length > 0 ? (
+                  alerts.slice(0, 8).map((a) => (
+                    <div key={a.id} style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+                      <div style={{
+                        width: '8px', height: '8px', borderRadius: '50%', marginTop: '6px', flexShrink: 0,
+                        backgroundColor: a.severity === 'critical' ? COLORS.danger : (a.severity === 'warning' ? COLORS.warning : COLORS.muted),
+                      }} />
+                      <div>
+                        <div style={{ fontSize: '13px', fontWeight: 600, color: COLORS.text }}>{a.title}</div>
+                        <div style={{ fontSize: '12px', color: COLORS.muted, marginTop: '2px', whiteSpace: 'pre-line' }}>{a.message}</div>
+                        <div style={{ fontSize: '11px', color: COLORS.muted, marginTop: '2px' }}>
+                          {new Date(a.created_at).toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div style={{ fontSize: '13px', color: COLORS.muted }}>No alerts — all clear.</div>
+                )}
+              </div>
+            </Card>
+
+            <Card style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px', background: '#ffffff', border: '1px solid #e2e8f0' }}>
+              <h3 style={{ fontSize: '14px', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 6, color: COLORS.text }}>
+                <Send size={16} color={COLORS.warning} /> Day-Close WhatsApp Digest
+              </h3>
+              <p style={{ fontSize: '12px', color: COLORS.muted, margin: 0 }}>
+                Sends indent #, total value, issuance time, and high-value flags for every fully-issued indent today.
+              </p>
+              <select
+                value={digestDept}
+                onChange={(e) => setDigestDept(e.target.value)}
+                style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '13px', backgroundColor: '#F8FAFC', color: COLORS.text, outline: 'none' }}
+              >
+                {departments.map((d) => (
+                  <option key={d.id} value={d.name}>{d.name}</option>
+                ))}
+              </select>
+              <button
+                onClick={handleSendDayDigest}
+                disabled={sendingDigest || !digestDept}
+                style={{
+                  backgroundColor: COLORS.brand, color: '#ffffff', border: 'none', borderRadius: '8px',
+                  padding: '8px 16px', fontSize: '13px', fontWeight: 600, cursor: 'pointer',
+                  opacity: (sendingDigest || !digestDept) ? 0.6 : 1,
+                }}
+              >
+                {sendingDigest ? 'Sending...' : 'Send Day Digest'}
+              </button>
+              {digestMsg && (
+                <div style={{ fontSize: '12px', color: COLORS.text }}>{digestMsg}</div>
+              )}
             </Card>
 
             {/* Future widgets slot in here as more Card entries — grid auto-wraps */}

@@ -17,9 +17,38 @@ const InsightsTab = ({ insightsLoading, insightsData, chartItem, setChartItem })
     .filter(p => p.name === currentChartItem)
     .sort((a, b) => new Date(a.date) - new Date(b.date));
 
+  const categorySpend = insightsData.categorySpend || [];
+  const maxCategoryValue = Math.max(1, ...categorySpend.map((c) => parseFloat(c.active_value) || 0));
+
+  const monthlySpend = insightsData.monthlySpend || [];
+  const maxMonthlySpend = Math.max(1, ...monthlySpend.map((m) => m.spend));
+
   return (
     <div style={{ display: "grid", gridTemplateColumns: "1fr 1.2fr", gap: 20, padding: 20, overflowY: "auto", maxHeight: 420 }}>
       <div>
+        {categorySpend.length > 0 && (
+          <>
+            <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 12 }}>Cost Breakdown by Category</p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20 }}>
+              {categorySpend.map((c, i) => {
+                const value = parseFloat(c.active_value) || 0;
+                const pct = Math.max(2, (value / maxCategoryValue) * 100);
+                return (
+                  <div key={i}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 3 }}>
+                      <span style={{ fontWeight: 600 }}>{c.category}</span>
+                      <span style={{ color: COLORS.teal, fontWeight: 600 }}>₹{value.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div style={{ background: COLORS.bg + "55", borderRadius: 4, height: 8, overflow: "hidden" }}>
+                      <div style={{ width: `${pct}%`, height: "100%", background: COLORS.brand, borderRadius: 4 }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
         <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 12 }}>Active Supplier Spend</p>
         <table style={{ fontSize: 12, marginBottom: 20 }}>
           <thead><tr><th>Supplier</th><th>Batches</th><th>Active Spend</th></tr></thead>
@@ -50,6 +79,26 @@ const InsightsTab = ({ insightsLoading, insightsData, chartItem, setChartItem })
       </div>
 
       <div>
+        {monthlySpend.length > 0 && (
+          <>
+            <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 12 }}>Month-over-Month Purchase Spend</p>
+            <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: 100, marginBottom: 24, padding: "0 4px" }}>
+              {monthlySpend.map((m, i) => {
+                const barPct = Math.max(4, (m.spend / maxMonthlySpend) * 100);
+                return (
+                  <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, height: "100%", justifyContent: "flex-end" }}>
+                    <span style={{ fontSize: 9, color: COLORS.muted }} title={`₹${m.spend.toLocaleString("en-IN")}`}>
+                      ₹{(m.spend / 1000).toFixed(1)}k
+                    </span>
+                    <div style={{ width: "100%", height: `${barPct}%`, background: COLORS.accent, borderRadius: "4px 4px 0 0", minHeight: 4 }} />
+                    <span style={{ fontSize: 9, color: COLORS.muted }}>{m.month.slice(5)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
           <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", letterSpacing: "0.06em", margin: 0 }}>📈 Price Trend Visualizer</p>
           <select

@@ -50,6 +50,7 @@ async function request(method, path, body, params, didRetry = false) {
     headers: {
       ...(body ? { "Content-Type": "application/json" } : {}),
       ...(getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
+      "x-api-key": import.meta.env.VITE_API_KEY || import.meta.env.VITE_ANTHROPIC_API_KEY || "",
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -79,7 +80,10 @@ export const api = {
     const res = await fetch(absoluteUrl(path), {
       method: "POST",
       credentials: "include",
-      headers: getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {},
+      headers: {
+        ...(getAccessToken() ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
+        "x-api-key": import.meta.env.VITE_API_KEY || import.meta.env.VITE_ANTHROPIC_API_KEY || "",
+      },
       body: formData,
     });
     const json = await parseJson(res);

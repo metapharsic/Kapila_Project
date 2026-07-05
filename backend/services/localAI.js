@@ -221,24 +221,48 @@ function localRegexParse(rawText, task) {
     }
 
     const numberMatches = [...trimmed.matchAll(/(?:^|\s|[+*x\/-])(\d+(?:\.\d+)?)\b/g)];
-    if (numberMatches.length > 0) {
-      const firstNumMatch = numberMatches[0];
-      const firstNumValue = parseFloat(firstNumMatch[1]);
-      const firstNumIdx = firstNumMatch.index;
-
-      let namePart = trimmed.substring(0, firstNumIdx).trim();
-      namePart = namePart.replace(/[|;+*:\/-]/g, ' ').replace(/^[^a-zA-Z0-9]+/, '').replace(/[^a-zA-Z0-9]+$/, '').replace(/\s+/g, ' ').trim();
-
-      if (namePart.length < 2) continue;
-
-      const restPart = trimmed.substring(firstNumIdx).trim();
-
-      let unit = "pcs";
+    if (numberMatches.length === 0) {
       if (task === "indent") {
-        unit = "kg";
+        const lower = trimmed.toLowerCase();
+        if (lower.includes("tick")) {
+          let namePart = trimmed.replace(/tick/i, "").replace(/[+*x\/-]+/g, "").trim().toUpperCase();
+          if (namePart.length >= 2) {
+            items.push({ name: namePart, qty: 1, unit: "kg" });
+          }
+        } else if (lower.includes("blank")) {
+          let namePart = trimmed.replace(/blank/i, "").replace(/[+*x\/-]+/g, "").trim().toUpperCase();
+          if (namePart.length >= 2) {
+            items.push({ name: namePart, qty: null, unit: "kg" });
+          }
+        }
+      }
+      continue;
+    }
+
+    const segments = [];
+    let lastIdx = 0;
+    for (const match of numberMatches) {
+      segments.push(trimmed.substring(lastIdx, match.index));
+      lastIdx = match.index + match[0].length;
+    }
+    segments.push(trimmed.substring(lastIdx));
+
+    for (let i = 0; i < numberMatches.length; i++) {
+      const qty = parseFloat(numberMatches[i][1]);
+      const unitSegment = segments[i + 1];
+      let nameSegment = segments[i];
+
+      if (i > 0) {
+        const prevUnitMatch = nameSegment.match(new RegExp(`^\\s*${unitRegex.source}`, "i"));
+        if (prevUnitMatch) {
+          nameSegment = nameSegment.substring(prevUnitMatch[0].length);
+        }
       }
 
-      const unitMatch = restPart.match(unitRegex);
+      let namePart = nameSegment.replace(/[|;+*:\/,-]/g, ' ').replace(/^[^a-zA-Z0-9]+/, '').replace(/[^a-zA-Z0-9]+$/, '').replace(/\s+/g, ' ').trim();
+
+      let unit = (task === "indent") ? "kg" : "pcs";
+      const unitMatch = unitSegment.match(unitRegex);
       if (unitMatch) {
         const u = unitMatch[1].toLowerCase();
         if (u.startsWith("kg") || u.startsWith("kilo")) unit = "kg";
@@ -252,15 +276,6 @@ function localRegexParse(rawText, task) {
         else if (u.startsWith("portion")) unit = "portions";
       }
 
-      let qty = firstNumValue;
-      let price = 0;
-
-      if (numberMatches.length > 1) {
-        const secondNumMatch = numberMatches[1];
-        price = parseFloat(secondNumMatch[1]);
-      }
-
-      // Translate regional names to English
       let nameUpper = namePart.toUpperCase();
       if (nameUpper.includes("ALUGADDA") || nameUpper.includes("ALOO")) namePart = "Potato";
       else if (nameUpper.includes("TAMATALU") || nameUpper.includes("TAMATAR") || nameUpper.includes("TAMATA")) namePart = "Tomato";
@@ -272,25 +287,21 @@ function localRegexParse(rawText, task) {
 
       namePart = namePart.replace(/\s+/g, ' ').trim().toUpperCase();
 
-      if (task === "indent") {
-        items.push({ name: namePart, qty, unit });
-      } else if (task === "purchase" || task === "text") {
-        items.push({ name: namePart, qty, price, unit });
-      } else if (task === "delivery") {
-        items.push({ name: namePart, qty, unit, unit_price: price });
-      }
-    } else {
-      if (task === "indent") {
-        const lower = trimmed.toLowerCase();
-        if (lower.includes("tick")) {
-          let namePart = trimmed.replace(/tick/i, "").replace(/[+*x\/-]+/g, "").trim().toUpperCase();
-          if (namePart.length >= 2) {
-            items.push({ name: namePart, qty: 1, unit: "kg" });
-          }
-        } else if (lower.includes("blank")) {
-          let namePart = trimmed.replace(/blank/i, "").replace(/[+*x\/-]+/g, "").trim().toUpperCase();
-          if (namePart.length >= 2) {
-            items.push({ name: namePart, qty: null, unit: "kg" });
+      if (namePart.length >= 2) {
+        if (task === "indent") {
+          items.push({ name: namePart, qty, unit });
+        } else if (task === "purchase" || task === "text") {
+          items.push({ name: namePart, qty, price: 0, unit });
+        } else if (task === "delivery") {
+          items.push({ name: namePart, qty, unit, unit_price: 0 });
+        }
+      } else {
+        if (items.length > 0) {
+          const lastItem = items[items.length - 1];
+          if (task === "purchase" || task === "text") {
+            lastItem.price = qty;
+          } else if (task === "delivery") {
+            lastItem.unit_price = qty;
           }
         }
       }

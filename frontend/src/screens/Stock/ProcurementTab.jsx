@@ -1,7 +1,10 @@
 import React from "react";
 import { COLORS } from "../../styles/colors";
+import { poStatusStyle } from "../../utils/poStatus";
+import { useAppContext } from "../../context/AppContext";
 
 const ProcurementTab = ({ procurementLoading, procurementData }) => {
+  const { setCurrentScreen } = useAppContext();
   if (procurementLoading) {
     return <p style={{ color: COLORS.muted, textAlign: "center", padding: 32 }}>Loading procurement data…</p>;
   }
@@ -19,16 +22,16 @@ const ProcurementTab = ({ procurementLoading, procurementData }) => {
           <p style={{ color: COLORS.muted, fontSize: 12 }}>No POs yet.</p>
         ) : (
           <table style={{ fontSize: 12 }}>
-            <thead><tr><th>PO #</th><th>Supplier</th><th>Date</th><th>Status</th><th>Total</th></tr></thead>
+            <thead><tr><th>PO Number</th><th>Supplier</th><th>Date</th><th>Status</th><th>Total</th></tr></thead>
             <tbody>
               {(procurementData.recentPOs || []).map((po) => {
-                const statusColor = { Draft: COLORS.muted, Sent: COLORS.accent, Received: COLORS.success, Cancelled: COLORS.coral }[po.status] || COLORS.muted;
+                const sc = poStatusStyle(po.status);
                 return (
-                  <tr key={po.id}>
+                  <tr key={po.id} onClick={() => setCurrentScreen("pos")} style={{ cursor: "pointer" }} title="Open in Purchase Orders">
                     <td style={{ fontFamily: "monospace", color: COLORS.teal, fontSize: 11 }}>{po.po_number}</td>
                     <td style={{ fontWeight: 500 }}>{po.supplier_name}</td>
                     <td style={{ color: COLORS.muted }}>{po.date}</td>
-                    <td><span style={{ background: statusColor + "22", color: statusColor, padding: "1px 7px", borderRadius: 20, fontSize: 10, fontWeight: 600 }}>{po.status}</span></td>
+                    <td><span style={{ background: sc.bg, color: sc.text, padding: "1px 7px", borderRadius: 20, fontSize: 10, fontWeight: 600 }}>{po.status}</span></td>
                     <td style={{ color: COLORS.accent, fontWeight: 600 }}>₹{parseFloat(po.total_amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 0 })}</td>
                   </tr>
                 );

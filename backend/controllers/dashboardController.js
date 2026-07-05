@@ -469,6 +469,13 @@ async function storeHome(req, res, next) {
       return { day: d.toLocaleDateString('en-US', { weekday: 'short' }), count: trendMap[key] || 0 };
     });
 
+    // High-value indent/issuance alerts, last 7 days (utils/highValueAlert.js)
+    const highValueRes = await db("notifications")
+      .whereIn("type", ["indent_high_value", "issuance_high_value"])
+      .where("created_at", ">=", db.raw("CURRENT_DATE - 6"))
+      .count("id as count").first();
+    const highValueAlertCount = parseInt(highValueRes?.count || 0, 10);
+
     // Fetch recent activity from Kafka event log
     const recentActivity = await db("kafka_event_log")
       .whereIn("topic", ["indent-events", "issuance-events", "stock-events", "leftover-events"])
@@ -484,6 +491,7 @@ async function storeHome(req, res, next) {
         expiring_soon_count: expiringCount,
         today_issuances: todayIssuances,
         today_stock_entries: todayStockEntries,
+        high_value_alert_count: highValueAlertCount,
         issuance_trend: issuanceTrend,
         recent_activity: recentActivity.map(event => {
           let desc = `System event: ${event.event_type}`;

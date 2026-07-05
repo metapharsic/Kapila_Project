@@ -85,9 +85,8 @@ async function checkAndDraftReorderPOs(consumedItems, sourceLabel, creatorUserId
       continue;
     }
 
-    const [{ count }] = await db("purchase_orders").where("date", today).count("id as count");
-    const seq = String(parseInt(count || 0) + 1).padStart(4, "0");
-    const po_number = `PO-${today.replace(/-/g, "")}-${seq}`;
+    const { generatePONumber } = require("../controllers/purchaseOrderController");
+    const po_number = await generatePONumber(today);
 
     const poItems = rpItems.map((rp) => ({
       item_code: rp.item_code,

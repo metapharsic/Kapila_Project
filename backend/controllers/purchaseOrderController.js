@@ -344,6 +344,13 @@ async function createAutoDraft(req, res, next) {
       const itemsToInsert = poItems.map(it => ({ ...it, po_id: po.id }));
       const savedItems = await trx("purchase_order_items").insert(itemsToInsert).returning("*");
 
+      // Same "Draft" status is produced by services/reorderAutoPO.js, which
+      // always routes into the approval queue — without this, two identical
+      // status strings meant different real-world workflow state depending
+      // on which code path created the PO.
+      const { createApprovalRequest } = require("./approvalController");
+      await createApprovalRequest(trx, "purchase_orders", po.id, total_amount, req.user.id);
+
       return { ...po, items: savedItems };
     });
 
@@ -353,4 +360,4 @@ async function createAutoDraft(req, res, next) {
   }
 }
 
-module.exports = { list, getOne, create, update, remove, createAutoDraft };
+module.exports = { list, getOne, create, update, remove, createAutoDraft, generatePONumber };

@@ -96,7 +96,8 @@ const STORE_MANAGER_NAV_CATEGORIES = [
     items: [
       { id: "store_manager_home",            label: "Home",             permission: "stock.view",        icon: <LayoutDashboard size={16} /> },
       { id: "store_manager_available_stock", label: "Available Stock",  permission: "stock.view",        icon: <Package size={16} /> },
-      { id: "store_manager_stock_purchase",  label: "Purchase Order",   permission: "stock.create",      icon: <Receipt size={16} /> },
+      { id: "store_manager_stock_purchase",  label: "Receive Stock",    permission: "stock.create",      icon: <Receipt size={16} /> },
+      { id: "pos",                            label: "Purchase Orders",  permission: "purchase_orders.view", icon: <Receipt size={16} /> },
       { id: "store_manager_store_issuance",  label: "Store Issuance",   permission: "issuances.create",  icon: <Send size={16} /> },
       { id: "store_manager_indent",          label: "Indent Request",   permission: "indents.view",      icon: <ClipboardList size={16} /> },
     ]
@@ -154,8 +155,11 @@ function Inner() {
           setScreen("chef_home");
         }
       } else if (isStoreManager) {
-        // SM must always be on a store_manager_ screen the role can actually access
-        if ((!screen.startsWith("store_manager_") || !screenHasPermission(screen)) && visibleNavItems.length) {
+        // SM must stay on a store_manager_ screen OR one of their own nav items
+        // (e.g. "pos" — the shared Purchase Orders screen, same window as
+        // admin) that the role can actually access via permission.
+        const allowedIds = visibleNavItems.map((item) => item.id);
+        if ((!(screen.startsWith("store_manager_") || allowedIds.includes(screen)) || !screenHasPermission(screen)) && visibleNavItems.length) {
           setScreen(visibleNavItems[0].id);
         }
       } else if (visibleNavItems.length && !screenHasPermission(screen)) {

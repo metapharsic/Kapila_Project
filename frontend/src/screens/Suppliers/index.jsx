@@ -7,6 +7,7 @@ import Pagination from "../../components/Pagination";
 import SearchBar from "../../components/SearchBar";
 import ErrorMsg from "../../components/ErrorMsg";
 import { COLORS } from "../../styles/colors";
+import { poStatusStyle } from "../../utils/poStatus";
 import { usePaginatedApi } from "../../hooks/useApi";
 import * as api from "../../api";
 import { Users, Phone, Building2, ChevronDown, ChevronRight, Activity, TrendingUp, Search, PlusCircle, Trash2, Edit2, AlertTriangle, X, Receipt } from "lucide-react";
@@ -386,9 +387,9 @@ export default function SuppliersScreen() {
                                                       <td style={{ fontFamily: "monospace", color: "#3B82F6", padding: "8px 16px", textDecoration: "underline", textUnderlineOffset: 2 }}>{po.po_number}</td>
                                                       <td style={{ padding: "8px 16px", color: '#475569' }}>{po.date}</td>
                                                       <td style={{ padding: "8px 16px" }}>
-                                                        <span style={{ 
-                                                          background: po.status === "Received" ? "#D1FAE5" : po.status === "Sent" ? "#FEF3C7" : "#F1F5F9",
-                                                          color: po.status === "Received" ? "#047857" : po.status === "Sent" ? "#D97706" : "#475569",
+                                                        <span style={{
+                                                          background: poStatusStyle(po.status).bg,
+                                                          color: poStatusStyle(po.status).text,
                                                           fontSize: 11, fontWeight: 600,
                                                           padding: "2px 8px", borderRadius: 12
                                                         }}>

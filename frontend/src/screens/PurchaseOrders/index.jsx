@@ -10,19 +10,27 @@ import { useAppContext } from "../../context/AppContext";
 import * as api from "../../api";
 import { Plus, ArrowLeft, FileText, Truck, CheckCircle, XCircle, Clock, ChevronRight, Mic, FileImage, Loader, Camera, Scale } from "lucide-react";
 import RateComparisonModal from "./RateComparisonModal";
+import { PO_STATUS_CONFIG, PO_STATUSES } from "../../utils/poStatus";
 
 const LIMIT = 20;
 import { today } from "../../utils/dates";
 import { useLocalSpeech } from "../../hooks/useLocalSpeech";
 
-const STATUS_CONFIG = {
-  Draft:     { bg: "#f1f5f9", text: "#64748b", icon: <Clock size={11} />, dot: "#94a3b8" },
-  Pending:   { bg: "#fffbeb", text: "#b45309", icon: <Clock size={11} />, dot: "#f59e0b" },
-  Approved:  { bg: "#ecfdf5", text: "#059669", icon: <CheckCircle size={11} />, dot: "#10b981" },
-  Sent:      { bg: "#ecfdf5", text: "#059669", icon: <FileText size={11} />, dot: "#10b981" },
-  Received:  { bg: "#eff6ff", text: "#2563eb", icon: <CheckCircle size={11} />, dot: "#3b82f6" },
-  Cancelled: { bg: "#fff1f2", text: "#e11d48", icon: <XCircle size={11} />, dot: "#f43f5e" },
+// Icons layered on top of the shared color config (utils/poStatus.js) — colors
+// stay in one place so every screen's badge agrees; only the icon choice
+// (a purely visual, screen-local flourish) lives here.
+const STATUS_ICONS = {
+  Draft: <Clock size={11} />,
+  Pending: <Clock size={11} />,
+  Approved: <CheckCircle size={11} />,
+  Sent: <FileText size={11} />,
+  Received: <CheckCircle size={11} />,
+  Cancelled: <XCircle size={11} />,
+  Rejected: <XCircle size={11} />,
 };
+const STATUS_CONFIG = Object.fromEntries(
+  PO_STATUSES.map((s) => [s, { ...PO_STATUS_CONFIG[s], icon: STATUS_ICONS[s] }])
+);
 
 const emptyItem = { item_code: "", name: "", qty: "", unit: UNITS[0], unit_price: "" };
 
@@ -379,8 +387,9 @@ export default function PurchaseOrdersScreen() {
           </div>
           <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
             <StatusBadge status={detail.status} />
-            {detail.status === "Draft" && <Btn small onClick={() => changeStatus(detail.id, "Sent")}>Mark Sent</Btn>}
+            {["Draft", "Approved"].includes(detail.status) && <Btn small onClick={() => changeStatus(detail.id, "Sent")}>Mark Sent</Btn>}
             {detail.status === "Sent"  && <Btn small onClick={() => changeStatus(detail.id, "Received")}>Mark Received</Btn>}
+            <Btn small variant="ghost" onClick={() => window.print()}>Print / Export</Btn>
             {["Draft", "Sent"].includes(detail.status) && (
               <Btn small variant="danger" onClick={() => deletePO(detail.id)}>Delete PO</Btn>
             )}
@@ -781,7 +790,7 @@ export default function PurchaseOrdersScreen() {
           />
           {/* Status pills */}
           <div style={{ display: "flex", gap: 6 }}>
-            {["", "Draft", "Sent", "Received", "Cancelled"].map((s) => {
+            {["", ...PO_STATUSES].map((s) => {
               const isActive = filters.status === s;
               const sc = s ? STATUS_CONFIG[s] : null;
               return (

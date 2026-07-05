@@ -210,17 +210,24 @@ async function remove(req, res, next) {
 }
 
 // GET /api/stock/ledger
+// Query params: type (Purchase|Issue|Leftover|Adjustment), q (item name search),
+// date_from, date_to — all applied client-side after merging the 4 sources since
+// they come from different tables with no common query surface.
 async function getLedger(req, res, next) {
   try {
     const { offset = 0, limit = 50 } = req.pagination || { offset: 0, limit: 50 };
+    const { type, q, date_from, date_to } = req.query;
 
     const purchases = db("stock")
       .select("date", "name", db.raw("'Purchase' as type"), "qty", "unit", "price", "supplier as detail", "created_at", "item_code");
-      
+
+    // unit_price was previously dropped here (hardcoded NULL) even though
+    // issuance_items carries a real per-unit price — ledger showed every
+    // issue with a blank cost. Use it so issue rows show real value too.
     const issuances = db("issuance_items")
       .join("issuances", "issuances.id", "issuance_items.issuance_id")
-      .select("issuances.date", "issuance_items.name", db.raw("'Issue' as type"), "issuance_items.issued as qty", "issuance_items.unit", db.raw("NULL::numeric as price"), "issuances.dept as detail", "issuances.created_at", "issuance_items.item_code");
-      
+      .select("issuances.date", "issuance_items.name", db.raw("'Issue' as type"), "issuance_items.issued as qty", "issuance_items.unit", "issuance_items.unit_price as price", "issuances.dept as detail", "issuances.created_at", "issuance_items.item_code");
+
     const distinctStock = db("stock").select("name", "item_code", "unit").distinctOn("name").as("ds");
 
     const leftovers = db("leftovers")
@@ -241,9 +248,21 @@ async function getLedger(req, res, next) {
         "stock.item_code"
       );
 
-    const [pList, iList, lList, aList] = await Promise.all([purchases, issuances, leftovers, adjustments]);
+    const sources = { Purchase: purchases, Issue: issuances, Leftover: leftovers, Adjustment: adjustments };
+    const wanted = type && sources[type] ? [type] : Object.keys(sources);
+    const results = await Promise.all(wanted.map((t) => sources[t]));
 
-    const ledger = [...pList, ...iList, ...lList, ...aList]
+    let ledger = results.flat();
+
+    if (q) {
+      const needle = q.toLowerCase();
+      ledger = ledger.filter((r) => (r.name || "").toLowerCase().includes(needle));
+    }
+    if (date_from) ledger = ledger.filter((r) => r.date >= date_from);
+    if (date_to) ledger = ledger.filter((r) => r.date <= date_to);
+
+    ledger = ledger
+      .map((r) => ({ ...r, value: r.price != null ? parseFloat(r.qty) * parseFloat(r.price) : null }))
       .sort((a, b) => {
         const diff = new Date(b.created_at || b.date) - new Date(a.created_at || a.date);
         if (diff !== 0) return diff;
@@ -272,7 +291,22 @@ async function getInsights(req, res, next) {
       .orderBy("name")
       .orderBy("date", "desc");
 
-    res.json({ success: true, data: { supplierSpend, priceTrends } });
+    // Cost breakdown by category — where is capital actually locked, at a glance.
+    const categorySpend = await db("stock")
+      .select(db.raw("COALESCE(category, 'Uncategorized') as category"), db.raw("SUM(remaining * price) as active_value"), db.raw("COUNT(*) as batch_count"))
+      .groupBy(db.raw("COALESCE(category, 'Uncategorized')"))
+      .orderBy("active_value", "desc");
+
+    // Month-over-month purchase spend (last 6 months), for a trend line.
+    const monthlySpendRows = await db("stock")
+      .whereNotNull("price")
+      .where("date", ">=", db.raw("CURRENT_DATE - INTERVAL '6 months'"))
+      .select(db.raw("to_char(date, 'YYYY-MM') as month"), db.raw("SUM(qty * price) as spend"))
+      .groupBy(db.raw("to_char(date, 'YYYY-MM')"))
+      .orderBy("month", "asc");
+    const monthlySpend = monthlySpendRows.map((r) => ({ month: r.month, spend: parseFloat(r.spend) || 0 }));
+
+    res.json({ success: true, data: { supplierSpend, priceTrends, categorySpend, monthlySpend } });
   } catch (err) { next(err); }
 }
 
