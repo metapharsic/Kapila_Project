@@ -8,11 +8,13 @@ import IssuanceTopSection from "./components/IssuanceTopSection";
 import IssuanceHistory from "./components/IssuanceHistory";
 import IndentHistoryModal from "../../components/issuance/IndentHistoryModal";
 import { useBreakpoint } from "../../styles/responsive";
+import BulkIssuanceScreen from "./BulkIssuanceScreen";
 
 import { useAuth } from "../../context/AuthContext";
 import { useAppContext } from "../../context/AppContext";
 
 import { today } from "../../utils/dates";
+import { calculateNormalizedQty } from "../../utils/units";
 const LIMIT = 20;
 
 export default function StoreIssuancePage() {
@@ -21,11 +23,14 @@ export default function StoreIssuancePage() {
   const { isMobile } = useBreakpoint();
   const isStoreManager = roles.some((r) => r.key === "store_manager");
 
+  const [isBulkMode, setIsBulkMode] = useState(false);
+
   const [pendingIndents, setPendingIndents] = useState([]);
   const [selectedIndent, setSelectedIndent] = useState(null);
   const [issueQtys, setIssueQtys] = useState({});
   const [availableStock, setAvailableStock] = useState({});
-  const [stockPrices, setStockPrices] = useState({});  // name.lower() → price from DB
+  const [stockPrices, setStockPrices] = useState({});  // name.lower()|item_code → price from DB
+  const [stockUnits, setStockUnits] = useState({});    // name.lower()|item_code → stock unit from DB
   const [confirmedItems, setConfirmedItems] = useState(new Set());
   
   const pendingIssueRef = useRef(new Map());
@@ -35,6 +40,8 @@ export default function StoreIssuancePage() {
   const [scanning, setScanning] = useState(false);
   const [msg, setMsg] = useState("");
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [lastIssuedDept, setLastIssuedDept] = useState(null);
+  const [sendingDigest, setSendingDigest] = useState(false);
 
   const { items, total, page, loading, error, fetch: fetchHistory } = usePaginatedApi(api.issuances.list);
 
@@ -43,7 +50,7 @@ export default function StoreIssuancePage() {
 
   useEffect(() => {
     loadIssuances();
-    api.indents.list({ status: "pending", limit: 100 }).then((r) => {
+    api.indents.list({ status: "pending,approved", limit: 100 }).then((r) => {
       if (r.success) setPendingIndents(r.data);
     });
     refreshStockNames();
@@ -64,13 +71,15 @@ export default function StoreIssuancePage() {
         scanned: false,
         items: issueItems,
       });
+      setLastIssuedDept(selectedIndent.dept);
       setSelectedIndent(null);
       setConfirmedItems(new Set());
       pendingIssueRef.current.clear();
+      issuedRef.current = false;
       setMsg("Material issued and stock updated ✓");
       setTimeout(() => setMsg(""), 3000);
       loadIssuances({ page: 1 });
-      api.indents.list({ status: "pending", limit: 100 }).then((r) => {
+      api.indents.list({ status: "pending,approved", limit: 100 }).then((r) => {
         if (r.success) setPendingIndents(r.data);
       });
     } catch (e) {
@@ -83,7 +92,7 @@ export default function StoreIssuancePage() {
 
   const handleSelectIndent = async (ind) => {
     if (pendingIssueRef.current.size > 0 && !issuedRef.current) {
-      if (ind?.id === selectedIndent?.id) return;
+      if (ind?.id && ind.id === selectedIndent?.id) return;
       const confirmed = window.confirm(
         `You have ${pendingIssueRef.current.size} confirmed item(s) not yet issued.\n\nThey will be auto-issued now before switching indents. Continue?`
       );
@@ -107,38 +116,53 @@ export default function StoreIssuancePage() {
     }
 
     const q = {};
-    ind.items.forEach((it, i) => { q[i] = it.qty; });
+    ind.items.forEach((it, i) => { q[i] = Math.max(0, parseFloat(it.qty) - parseFloat(it.issued_qty || 0)); });
     setIssueQtys(q);
     setAvailableStock({});
     setStockPrices({});
+    setStockUnits({});
     
     try {
       const itemNames = ind.items.map(it => it.name);
-      const res = await api.stock.available(itemNames);
+      const itemCodes = ind.items.map(it => it.item_code).filter(Boolean);
+      const res = await api.stock.available(itemNames, itemCodes);
       if (res.success) {
-        // New shape: { name_lower: { available, price, name } }
-        // Build availableStock as { name_lower: qty } for backwards compat
-        // Build stockPrices as { name_lower: price } for price display
+        // Shape: { key: { available, price, unit, name, item_code } } where key is
+        // BOTH lowercased name AND item_code. We store availableStock/prices/units
+        // under both keys so lookups can prefer item_code (reliable) over name.
         const avail = {};
         const prices = {};
+        const units = {};
         Object.entries(res.data).forEach(([key, val]) => {
           if (typeof val === "object" && val !== null) {
             avail[key] = val.available;
             if (val.price > 0) prices[key] = val.price;
+            if (val.unit) units[key] = val.unit;
           } else {
-            // backwards compat if backend not updated yet
-            avail[key] = val;
+            avail[key] = val; // backwards compat
           }
         });
         setAvailableStock(avail);
         setStockPrices(prices);
+        setStockUnits(units);
       }
     } catch (e) {
       console.error("Failed to check stock availability:", e);
     }
   };
 
-  const getItemPrice = useCallback((itemName) => {
+  const getItemPrice = useCallback((itemName, itemCode) => {
+    // Pass 0a: item_code is the reliable key — prefer it over any name matching.
+    if (itemCode) {
+      if (stockPrices[itemCode] > 0) return stockPrices[itemCode];
+      const byCode = (stocks || []).filter(s => s.item_code === itemCode && parseFloat(s.remaining) > 0);
+      const target = byCode.length ? byCode : (stocks || []).filter(s => s.item_code === itemCode);
+      if (target.length) {
+        const sorted = [...target].sort((a, b) => new Date(b.date || b.created_at) - new Date(a.date || a.created_at));
+        if (parseFloat(sorted[0].price) > 0) return parseFloat(sorted[0].price);
+      }
+    }
+
     if (!itemName) return 0;
     const nameLower = itemName.toLowerCase().trim();
 
@@ -169,36 +193,186 @@ export default function StoreIssuancePage() {
     return parseFloat(sorted[0].price) || 0;
   }, [stocks, stockPrices]);
 
+  const getItemBaseUnit = useCallback((itemName, itemCode) => {
+    // Prefer item_code — the reliable join. Uses DB unit from /available, then stocks.
+    if (itemCode) {
+      if (stockUnits[itemCode]) return stockUnits[itemCode];
+      const byCode = (stocks || []).filter(s => s.item_code === itemCode && parseFloat(s.remaining) > 0);
+      const target = byCode.length ? byCode : (stocks || []).filter(s => s.item_code === itemCode);
+      if (target.length) {
+        const sorted = [...target].sort((a, b) => new Date(b.date || b.created_at) - new Date(a.date || a.created_at));
+        if (sorted[0].unit) return sorted[0].unit;
+      }
+    }
+
+    if (!itemName) return "kg";
+    const nameLower = itemName.toLowerCase().trim();
+    if (stockUnits[nameLower]) return stockUnits[nameLower];
+    let matches = (stocks || []).filter(s => s.name?.toLowerCase().trim() === nameLower);
+    if (matches.length === 0) {
+      matches = (stocks || []).filter(s => {
+        const sName = s.name?.toLowerCase().trim() || "";
+        return sName.includes(nameLower) || nameLower.includes(sName);
+      });
+      if (matches.length > 1) {
+        matches = [...matches].sort((a, b) =>
+          Math.abs(a.name.length - itemName.length) - Math.abs(b.name.length - itemName.length)
+        );
+      }
+    }
+    if (matches.length === 0) return "kg";
+    const active = matches.filter(s => parseFloat(s.remaining) > 0);
+    const target = active.length > 0 ? active : matches;
+    const sorted = [...target].sort((a, b) => new Date(b.date || b.created_at) - new Date(a.date || a.created_at));
+    return sorted[0].unit || "kg";
+  }, [stocks, stockUnits]);
+
+  // Availability by item_code (reliable) with name fallback for legacy indents.
+  const availFor = useCallback((item) => {
+    const raw = item?.item_code && availableStock[item.item_code] != null
+      ? parseFloat(availableStock[item.item_code]) || 0
+      : parseFloat(availableStock[item?.name?.toLowerCase()]) || 0;
+    const baseUnit = getItemBaseUnit(item?.name, item?.item_code);
+    const converted = calculateNormalizedQty(raw, baseUnit, item?.unit);
+    return converted !== null ? converted : raw;
+  }, [availableStock, getItemBaseUnit]);
+
 
   const handleQtyChange = (idx, value) => {
     setIssueQtys(prev => ({ ...prev, [idx]: value }));
   };
 
-  const handleToggleConfirm = (idx) => {
-    if (confirmedItems.has(idx)) return;
-    setConfirmedItems((prev) => {
-      const next = new Set(prev);
-      next.add(idx);
-      return next;
+  // Fix a unit mismatch inline: set the item's unit AND persist it as the stock's
+  // base unit so availability/cost immediately recompute in the corrected unit.
+  const handleUnitChange = async (idx, newUnit) => {
+    const item = selectedIndent?.items?.[idx];
+    if (!item || !item.item_code || item.item_code === "KPL-NEW") return;
+
+    // 1. optimistic: update the indent item's unit locally
+    setSelectedIndent(prev => {
+      if (!prev) return prev;
+      const items = prev.items.map((it, i) => (i === idx ? { ...it, unit: newUnit } : it));
+      return { ...prev, items };
     });
 
-    const item = selectedIndent?.items[idx];
-    if (item) {
-      pendingIssueRef.current.set(idx, {
-        name: item.name,
-        qty: parseFloat(item.qty),
-        issued: parseFloat(issueQtys[idx] ?? item.qty),
-        unit: item.unit || "kg",
-        item_code: item.item_code,
-        unit_price: getItemPrice(item.name),
+    // 2. optimistic: update the stock-unit map (both item_code + name keys) so
+    //    baseUnit resolves to newUnit → cost = qty × price, mismatch clears.
+    setStockUnits(prev => ({
+      ...prev,
+      [item.item_code]: newUnit,
+      ...(item.name ? { [item.name.toLowerCase()]: newUnit } : {}),
+    }));
+
+    try {
+      const res = await api.stock.updateUnit(item.item_code, newUnit);
+      if (res.success) {
+        setMsg(`Unit updated to ${res.data.unit} for ${res.data.name || item.item_code} ✓`);
+        if (typeof refreshStockNames === "function") refreshStockNames();
+      } else {
+        setMsg("Failed to update unit: " + (res.error || "unknown error"));
+      }
+    } catch (e) {
+      setMsg("Failed to update unit: " + e.message);
+    }
+    setTimeout(() => setMsg(""), 3000);
+  };
+
+  const handleToggleConfirm = (idx) => {
+    setConfirmedItems((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) {
+        next.delete(idx);
+        pendingIssueRef.current.delete(idx);
+      } else {
+        next.add(idx);
+        const item = selectedIndent?.items[idx];
+        if (item) {
+          const remainingQty = Math.max(0, parseFloat(item.qty) - parseFloat(item.issued_qty || 0));
+          pendingIssueRef.current.set(idx, {
+            name: item.name,
+            qty: parseFloat(item.qty),
+            issued: parseFloat(issueQtys[idx] ?? remainingQty),
+            unit: item.unit || "kg",
+            item_code: item.item_code,
+            unit_price: getItemPrice(item.name, item.item_code),
+          });
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleToggleAll = () => {
+    if (!selectedIndent) return;
+    const items = selectedIndent.items || [];
+
+    // Only auto-select items with enough stock to cover the requested qty —
+    // matches the row's own red "insufficient" flag. Selecting a short item
+    // here would let the whole batch fail at submit on one bad line (backend
+    // re-validates and rejects the entire issuance transaction).
+    const isSufficient = (item, idx) => {
+      const avail = availFor(item);
+      const requested = parseFloat(issueQtys[idx] ?? item.qty) || 0;
+      return avail >= requested;
+    };
+
+    // Check if all sufficient items are already confirmed
+    let allAvailableConfirmed = true;
+    for (let i = 0; i < items.length; i++) {
+      if (isSufficient(items[i], i) && !confirmedItems.has(i)) {
+        allAvailableConfirmed = false;
+        break;
+      }
+    }
+
+    if (allAvailableConfirmed) {
+      // Uncheck all
+      setConfirmedItems(new Set());
+      pendingIssueRef.current.clear();
+    } else {
+      // Check all sufficient items
+      setConfirmedItems((prev) => {
+        const next = new Set(prev);
+        items.forEach((item, idx) => {
+          if (isSufficient(item, idx) && !next.has(idx)) {
+            next.add(idx);
+            const remainingQty = Math.max(0, parseFloat(item.qty) - parseFloat(item.issued_qty || 0));
+            pendingIssueRef.current.set(idx, {
+              name: item.name,
+              qty: parseFloat(item.qty),
+              issued: parseFloat(issueQtys[idx] ?? remainingQty),
+              unit: item.unit || "kg",
+              item_code: item.item_code,
+              unit_price: getItemPrice(item.name, item.item_code),
+            });
+          }
+        });
+        return next;
       });
     }
   };
 
   const handleIssue = async () => {
-    if (!selectedIndent) return;
-    if (confirmedItems.size === 0) return;
-    await autoIssue();
+    if (!selectedIndent) {
+      setMsg("No indent selected — pick one from the list first.");
+      setTimeout(() => setMsg(""), 3000);
+      return;
+    }
+    if (confirmedItems.size === 0) {
+      setMsg("Confirm at least one item before issuing.");
+      setTimeout(() => setMsg(""), 3000);
+      return;
+    }
+    // This is an explicit user click on the button — trust it over the
+    // issuedRef guard, which exists only to stop the beforeunload/nav-blocker
+    // effects from double-firing an auto-issue in the background. A real
+    // button click should never be silently swallowed by that guard.
+    issuedRef.current = false;
+    try {
+      await autoIssue();
+    } catch (e) {
+      // autoIssue already sets an error message; nothing more to do here.
+    }
   };
 
   useEffect(() => {
@@ -261,48 +435,78 @@ export default function StoreIssuancePage() {
     };
   }, [selectedIndent]);
 
+  const handleSendDayDigest = async () => {
+    const dept = selectedIndent?.dept || lastIssuedDept;
+    if (!dept) {
+      setMsg("Issue at least one indent (or select one) before sending the day digest.");
+      setTimeout(() => setMsg(""), 3000);
+      return;
+    }
+    setSendingDigest(true);
+    try {
+      const res = await api.indents.closeDay({ dept, date: today() });
+      setMsg(res.message || "Day digest sent ✓");
+    } catch (e) {
+      setMsg("Failed to send digest: " + e.message);
+    } finally {
+      setSendingDigest(false);
+      setTimeout(() => setMsg(""), 3000);
+    }
+  };
+
   const handleScan = async (file) => {
     if (!file) return;
     setScanning(true);
     setScanText("Reading form with AI…");
     const reader = new FileReader();
     reader.onload = async () => {
-      const base64 = reader.result.split(",")[1];
       try {
-        // Fix for 401 bug: use getAccessToken() to send Bearer token to backend
-        const BASE = import.meta.env.VITE_API_URL || "/api";
-        const url = (BASE.startsWith("http") ? BASE : window.location.origin + BASE) + "/scan/indent";
-        const token = getAccessToken();
-        const res = await fetch(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            "x-api-key": import.meta.env.VITE_ANTHROPIC_API_KEY || "dummy-key" // Required header
-          },
-          body: JSON.stringify({ image: base64, mime_type: file.type })
-        });
-
-        const data = await res.json();
+        const base64 = reader.result.split(",")[1];
+        const res = await api.scan.indent(base64, file.type);
+        const data = res; // api client already extracts json
 
         if (data.success) {
           setScanText(`Detected: ${data.data.dept} — ${data.data.items?.length || 0} items`);
-          setMsg("Scanned indent added ✓");
+          setMsg("Scanned indent loaded ✓");
           loadIssuances({ page: 1 });
           
-          // Try to auto-select the detected indent if it matches one in pending list
-          if (data.data.id) {
-            const ind = pendingIndents.find(i => i.id === data.data.id);
-            if (ind) handleSelectIndent(ind);
+          const targetIndentId = data.data.id;
+          const foundIndent = targetIndentId ? pendingIndents.find(i => i.id === targetIndentId) : null;
+          
+          if (foundIndent) {
+            handleSelectIndent(foundIndent);
+          } else {
+            // Unsaved/scanned indent from paper
+            const scannedIndent = {
+              id: null,
+              dept: data.data.dept || "SI-MEALS",
+              date: today(),
+              indent_type: "routine",
+              scanned: true,
+              items: (data.data.items || []).map((it, idx) => ({
+                id: `scanned-${idx}-${Date.now()}`,
+                name: it.name,
+                qty: it.qty,
+                unit: it.unit || "kg",
+                item_code: it.item_code || "KPL-NEW"
+              }))
+            };
+            handleSelectIndent(scannedIndent);
           }
         } else {
           setScanText("Could not parse form. Please enter manually.");
         }
-      } catch {
-        setScanText("Scan error. Check connection.");
+      } catch (err) {
+        setScanText("Scan error: " + err.message);
+      } finally {
+        setScanning(false);
+        setTimeout(() => setMsg(""), 3000);
+        setTimeout(() => setScanText(""), 3000);
       }
+    };
+    reader.onerror = () => {
       setScanning(false);
-      setTimeout(() => setMsg(""), 3000);
+      setScanText("Error reading file.");
       setTimeout(() => setScanText(""), 3000);
     };
     reader.readAsDataURL(file);
@@ -343,54 +547,101 @@ export default function StoreIssuancePage() {
             <h1 style={{ margin: 0, fontSize: "24px", fontWeight: 800, color: "#0F172A", fontFamily: "var(--font-display, inherit)" }}>
               Store Issuance
             </h1>
+            {isStoreManager && (
+              <button
+                onClick={() => setIsBulkMode(!isBulkMode)}
+                style={{
+                  background: "linear-gradient(135deg, #1E293B 0%, #0F172A 100%)",
+                  border: "1px solid #e8a838",
+                  color: "#e8a838",
+                  padding: "6px 14px",
+                  borderRadius: "8px",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px"
+                }}
+              >
+                ⚡ {isBulkMode ? "Standard Mode" : "Bulk Issuance Mode"}
+              </button>
+            )}
+            {isStoreManager && (
+              <button
+                onClick={handleSendDayDigest}
+                disabled={sendingDigest}
+                style={{
+                  background: "#0F172A",
+                  border: "1px solid #22C55E",
+                  color: "#22C55E",
+                  padding: "6px 14px",
+                  borderRadius: "8px",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  cursor: sendingDigest ? "not-allowed" : "pointer",
+                  opacity: sendingDigest ? 0.6 : 1,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px"
+                }}
+              >
+                📲 {sendingDigest ? "Sending…" : "Send Day Digest (WhatsApp)"}
+              </button>
+            )}
           </div>
 
           {/* Unified body layout */}
-          <div style={selectedIndent ? {
-            padding: "24px",
-            height: "calc(100vh - 65px)",
-            display: "flex",
-            flexDirection: "column",
-            gap: "16px",
-            boxSizing: "border-box",
-            overflow: "hidden"
-          } : {
-            padding: "24px",
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
-            gap: "16px"
-          }}>
-            <div style={selectedIndent ? { height: "90%", display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
-              <IssuanceTopSection 
-                onScan={handleScan} scanning={scanning} scanText={scanText} msg={msg}
-                pendingIndents={pendingIndents} selectedIndent={selectedIndent} onSelectIndent={handleSelectIndent}
-                onIssue={handleIssue} issueQtys={issueQtys} availableStock={availableStock}
-                onQtyChange={handleQtyChange} onShowHistory={() => setIsHistoryOpen(true)}
-                confirmedItems={confirmedItems} onToggleConfirm={handleToggleConfirm}
-                isMobile={isMobile} stocks={stocks} getItemPrice={getItemPrice}
-              />
-            </div>
-            
-            <div style={selectedIndent ? { height: "10%", minHeight: 0 } : undefined}>
-              <IssuanceHistory 
-                items={items}
-                total={total}
-                page={page}
-                loading={loading}
-                error={error}
-                onPageChange={(p) => loadIssuances({ page: p })}
-                LIMIT={LIMIT}
-                defaultExpanded={selectedIndent ? false : true}
-                style={selectedIndent ? { height: "100%", overflowY: "auto" } : undefined}
-              />
-            </div>
+          {isBulkMode ? (
+            <BulkIssuanceScreen onBack={() => setIsBulkMode(false)} />
+          ) : (
+            <div style={selectedIndent ? {
+              padding: "24px",
+              height: "calc(100vh - 65px)",
+              display: "flex",
+              flexDirection: "column",
+              gap: "16px",
+              boxSizing: "border-box",
+              overflow: "hidden"
+            } : {
+              padding: "24px",
+              flex: 1,
+              display: "flex",
+              flexDirection: "column",
+              gap: "16px"
+            }}>
+              <div style={selectedIndent ? { height: "90%", display: "flex", flexDirection: "column", minHeight: 0 } : undefined}>
+                <IssuanceTopSection 
+                  onScan={handleScan} scanning={scanning} scanText={scanText} msg={msg}
+                  pendingIndents={pendingIndents} selectedIndent={selectedIndent} onSelectIndent={handleSelectIndent}
+                  onIssue={handleIssue} issueQtys={issueQtys} availableStock={availableStock}
+                  onQtyChange={handleQtyChange} onShowHistory={() => setIsHistoryOpen(true)}
+                  confirmedItems={confirmedItems} onToggleConfirm={handleToggleConfirm} onToggleAll={handleToggleAll}
+                  isMobile={isMobile} stocks={stocks} getItemPrice={getItemPrice} getItemBaseUnit={getItemBaseUnit}
+                  onUnitChange={handleUnitChange}
+                />
+              </div>
+              
+              <div style={selectedIndent ? { height: "10%", minHeight: 0 } : undefined}>
+                <IssuanceHistory 
+                  items={items}
+                  total={total}
+                  page={page}
+                  loading={loading}
+                  error={error}
+                  onPageChange={(p) => loadIssuances({ page: p })}
+                  LIMIT={LIMIT}
+                  defaultExpanded={selectedIndent ? false : true}
+                  style={selectedIndent ? { height: "100%", overflowY: "auto" } : undefined}
+                />
+              </div>
 
-            <IndentHistoryModal 
-              isOpen={isHistoryOpen}
-              onClose={() => setIsHistoryOpen(false)}
-            />
-          </div>
+              <IndentHistoryModal 
+                isOpen={isHistoryOpen}
+                onClose={() => setIsHistoryOpen(false)}
+              />
+            </div>
+          )}
         </div>
       ) : (
         <Section title="Issue Material" sub="Storekeeper issues goods against indent requests">
@@ -409,11 +660,14 @@ export default function StoreIssuancePage() {
             onShowHistory={() => setIsHistoryOpen(true)}
             confirmedItems={confirmedItems}
             onToggleConfirm={handleToggleConfirm}
+            onToggleAll={handleToggleAll}
             stocks={stocks}
             getItemPrice={getItemPrice}
+            getItemBaseUnit={getItemBaseUnit}
+            onUnitChange={handleUnitChange}
           />
-          
-          <IssuanceHistory 
+
+          <IssuanceHistory
             items={items}
             total={total}
             page={page}

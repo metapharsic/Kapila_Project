@@ -12,6 +12,7 @@ const compression  = require("compression");
 const errorHandler = require("./middleware/errorHandler");
 const { authenticate } = require("./middleware/auth");
 const { checkAIHealth } = require("./services/localAI");
+const promClient = require("prom-client");
 
 const app = express();
 app.use(helmet());
@@ -23,6 +24,24 @@ app.use(cors({
 app.use(cookieParser());
 app.use(express.json({ limit: "15mb" }));
 app.use(express.urlencoded({ limit: "15mb", extended: true }));
+
+// Prometheus metrics — default Node.js process metrics + a request-duration
+// histogram per route, scraped by the local Prometheus service (C:\infra\prometheus).
+promClient.collectDefaultMetrics({ prefix: "kapila_" });
+const httpDuration = new promClient.Histogram({
+  name: "kapila_http_request_duration_seconds",
+  help: "HTTP request duration in seconds",
+  labelNames: ["method", "route", "status"],
+});
+app.use((req, res, next) => {
+  const end = httpDuration.startTimer();
+  res.on("finish", () => end({ method: req.method, route: req.route?.path || req.path, status: res.statusCode }));
+  next();
+});
+app.get("/metrics", async (req, res) => {
+  res.set("Content-Type", promClient.register.contentType);
+  res.end(await promClient.register.metrics());
+});
 
 app.use("/api/auth", require("./routes/auth"));
 app.get("/api/health", (req, res) => res.json({ ok: true }));
@@ -38,7 +57,9 @@ app.post("/api/store-issuance/auto-issue", async (req, res, next) => {
     if (typeof data === "string") {
       try { data = JSON.parse(data); } catch (e) {}
     }
-    const { token, indentId, items } = data;
+    const bearerToken = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    const { indentId, items } = data;
+    const token = bearerToken || data.token;
     if (!token) {
       return res.status(401).json({ success: false, error: "Authentication required" });
     }
@@ -47,9 +68,9 @@ app.post("/api/store-issuance/auto-issue", async (req, res, next) => {
     if (!user || !user.is_active) {
       return res.status(401).json({ success: false, error: "User inactive or not found" });
     }
-    
+
     req.user = { ...user, permissions: new Set(user.permissions || []) };
-    
+
     if (!req.user.permissions.has("issuances.create")) {
       return res.status(403).json({ success: false, error: "Forbidden" });
     }
@@ -58,12 +79,16 @@ app.post("/api/store-issuance/auto-issue", async (req, res, next) => {
     if (!indent) {
       return res.status(404).json({ success: false, error: "Indent not found" });
     }
-    
-    // Idempotency check: 15-second window for duplicate indent issuance
-    const fifteenSecondsAgo = new Date(Date.now() - 15000).toISOString();
+    if (!["pending", "approved", "partial"].includes(indent.status)) {
+      return res.status(409).json({ success: false, error: `Indent already '${indent.status}' — cannot auto-issue.` });
+    }
+
+    // Idempotency: any issuance already recorded against this indent blocks a re-fire.
+    // (Partial issuances are legitimate re-issues, so only block on an exact recent duplicate.)
+    const twoMinutesAgo = new Date(Date.now() - 120000).toISOString();
     const existing = await db("issuances")
       .where("indent_id", indentId)
-      .andWhere("created_at", ">=", fifteenSecondsAgo)
+      .andWhere("created_at", ">=", twoMinutesAgo)
       .first();
     if (existing) {
       return res.status(200).json({ success: true, message: "Duplicate request ignored", data: existing });
@@ -84,6 +109,8 @@ app.post("/api/store-issuance/auto-issue", async (req, res, next) => {
   }
 });
 
+app.post("/api/approvals/whatsapp-webhook", require("./controllers/approvalController").whatsappWebhook);
+
 app.use("/api", authenticate);
 
 app.use("/api/users",     require("./routes/users"));
@@ -97,10 +124,15 @@ app.use("/api/production", require("./routes/production"));
 app.use("/api/leftovers",  require("./routes/leftovers"));
 app.use("/api/dashboard",  require("./routes/dashboard"));
 app.use("/api/search",     require("./routes/search"));
+app.use("/api/anomalies",  require("./routes/anomalyRoutes"));
+app.use("/api/notifications", require("./routes/notificationRoutes"));
+app.use("/api/approvals",   require("./routes/approvalRoutes"));
 app.use("/api/scan",       require("./routes/scan"));
+app.use("/api/handoffs",   require("./routes/handoffRoutes"));
 app.use("/api/suppliers",       require("./routes/suppliers"));
 app.use("/api/departments",     require("./routes/departments"));
 app.use("/api/purchase-orders", require("./routes/purchaseOrders"));
+app.use("/api/rate-quotes",     require("./routes/rateQuotes"));
 app.use("/api/grn",             require("./routes/grn"));
 app.use("/api/transfers",       require("./routes/transfers"));
 app.use("/api/reorder-points",  require("./routes/reorderPoints"));
@@ -110,10 +142,19 @@ app.use("/api/production-plans", require("./routes/productionPlans"));
 app.use("/api/audits",          require("./routes/audits"));
 app.use("/api",                 require("./routes/recipes"));
 
-// AI health check — tells the frontend if Anthropic API is configured
+// AI health check — tells the frontend if Gemini API is configured
 app.get("/api/ai-health", authenticate, async (req, res) => {
   const status = await checkAIHealth();
   res.status(status.ok ? 200 : 503).json(status);
+});
+
+// Kafka health check — surfaces broker connectivity so admin can see the
+// "silent single point of failure" instead of just wondering why auto-PO
+// drafting stopped.
+app.get("/api/kafka-health", authenticate, async (req, res) => {
+  const { isHealthy, ensureConnected } = require("./services/kafkaProducer");
+  const ok = isHealthy() || (await ensureConnected());
+  res.status(ok ? 200 : 503).json({ ok, broker: process.env.KAFKA_BROKER || "localhost:9092" });
 });
 
 app.use(errorHandler);
@@ -121,12 +162,109 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, async () => {
   console.log(`Kapila backend running on http://localhost:${PORT}`);
+  // Auto-run pending migrations on startup
+  try {
+    const [batch, migrations] = await db.migrate.latest();
+    if (migrations.length) {
+      console.log(`✅ Migrations ran (batch ${batch}): ${migrations.join(", ")}`);
+    } else {
+      console.log("✅ DB schema up to date");
+    }
+  } catch (e) {
+    console.error("❌ Migration failed on startup:", e.message);
+  }
+
+  // Start the Kafka consumer that mirrors stock/indent/issuance events into
+  // kafka_event_log. Non-blocking — if the broker isn't up yet it just retries.
+  require("./services/kafkaConsumer").start();
+
+  // Eagerly connect the producer at boot instead of lazily on first publish —
+  // the very first stock/indent mutation broadcasts immediately, no cold-connect lag.
+  require("./services/kafkaProducer").ensureConnected()
+    .then((ok) => console.log(ok ? "✅ Kafka producer connected" : "⚠️  Kafka producer not connected yet (broker may still be starting)"));
+
   // Check AI health on startup
   const aiHealth = await checkAIHealth();
   if (aiHealth.ok) {
-    console.log(`✅ Anthropic API ready (model: claude-3-5-sonnet)`);
+    console.log(`✅ Gemini API ready (model: gemini-3.5-flash)`);
   } else {
-    console.warn(`⚠️  Anthropic API not ready: ${aiHealth.reason}`);
+    console.warn(`⚠️  Gemini API not ready: ${aiHealth.reason}`);
     console.warn(`   Scan and text-parse features will be unavailable until a key is provided.`);
   }
+
+  // Predictive stockout scan on boot
+  require("./cron/predictiveStockout")().catch((e) => console.error("Predictive stockout boot scan failed:", e.message));
 });
+
+// Schedule Anomaly Detection (runs every night at 2:00 AM)
+const cron = require('node-cron');
+const detectAnomalies = require('./cron/anomalyDetector');
+cron.schedule('0 2 * * *', () => {
+  console.log('[CRON] Running nightly anomaly detection...');
+  detectAnomalies();
+});
+
+// Recipe cost drift check — catches supplier price hikes eating margin silently (runs 3:00 AM)
+const detectRecipeCostDrift = require('./cron/recipeCostDrift');
+cron.schedule('0 3 * * *', () => {
+  console.log('[CRON] Running recipe cost drift scan...');
+  detectRecipeCostDrift();
+});
+
+// Chef/store cross-check — planned plates vs actual issuance mismatch (runs 4:00 AM)
+const crossCheckChefStore = require('./cron/chefStoreCrossCheck');
+cron.schedule('0 4 * * *', () => { console.log('[CRON] Chef/store cross-check...'); crossCheckChefStore(); });
+
+// Consumption-based reorder suggestions to Store Manager (runs 5:00 AM)
+const suggestReorders = require('./cron/reorderSuggestion');
+cron.schedule('0 5 * * *', () => { console.log('[CRON] Reorder suggestions...'); suggestReorders(); });
+
+// Predictive stockout alerts (runs 5:30 AM)
+const checkPredictiveStockouts = require('./cron/predictiveStockout');
+cron.schedule('30 5 * * *', () => { console.log('[CRON] Predictive stockout check...'); checkPredictiveStockouts(); });
+
+// Daily digest of kafka_event_log activity, pushed to Store Manager (runs 6:00 AM)
+const generateKafkaDigest = require('./cron/kafkaDigest');
+cron.schedule('0 6 * * *', () => {
+  console.log('[CRON] Running daily kafka digest...');
+  generateKafkaDigest();
+});
+
+// Escalate approvals stuck pending too long (e.g. store manager unreachable) to Admin
+const escalateStaleApprovals = require('./cron/approvalEscalation');
+cron.schedule('*/30 * * * *', () => {
+  escalateStaleApprovals().catch((e) => console.error('[CRON] Approval escalation failed:', e.message));
+});
+
+// Escalate indents approved but never issued — SM at 2h, Admin at 8h
+const escalateStaleIndents = require('./cron/staleIndentEscalation');
+cron.schedule('*/30 * * * *', () => {
+  escalateStaleIndents().catch((e) => console.error('[CRON] Stale indent escalation failed:', e.message));
+});
+
+// Alert Admin if Kafka has been unreachable — auto-PO drafting depends on it
+// as the sync bus, and a downed broker used to fail completely silently.
+let kafkaWasDown = false;
+cron.schedule('*/5 * * * *', async () => {
+  try {
+    const { isHealthy, ensureConnected } = require('./services/kafkaProducer');
+    const ok = isHealthy() || (await ensureConnected());
+    if (!ok && !kafkaWasDown) {
+      kafkaWasDown = true;
+      const { sendNotification } = require('./controllers/notificationController');
+      const adminRole = await db('roles').where({ key: 'admin' }).first();
+      if (adminRole) {
+        await sendNotification({
+          recipient_role_id: adminRole.id,
+          title: 'Kafka Broker Unreachable',
+          message: 'Event bus (Kafka) is down. Reorder-breach auto-PO drafting is falling back to direct in-process checks; audit/event logging to kafka_event_log has stopped.',
+          type: 'system_health',
+          severity: 'critical',
+        });
+      }
+    } else if (ok && kafkaWasDown) {
+      kafkaWasDown = false;
+    }
+  } catch (e) { console.error('[CRON] Kafka health check failed:', e.message); }
+});
+

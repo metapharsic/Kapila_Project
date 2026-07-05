@@ -49,5 +49,5 @@ export function usePaginatedApi(fn) {
     }
   }, [fn, page]);
 
-  return { items, total, page, loading, error, fetch, setItems };
+  return { items, total, page, loading, error, fetch, setItems, setTotal };
 }

@@ -37,7 +37,11 @@ async function seedUsers() {
 
     // 2. Create store@kapila.com user
     const passwordHash = await bcrypt.hash("ChangeMe123!", 12);
-    let storeUser = await db("users").where({ email: "store@kapila.com" }).first();
+    let storeUser = await db("users")
+      .where({ email: "store@kapila.com" })
+      .orWhere({ email: "store@kapila.local" })
+      .orWhere({ employee_code: "KPL-STORE" })
+      .first();
     if (!storeUser) {
       const [inserted] = await db("users").insert({
         employee_code: "KPL-STORE",
@@ -62,7 +66,11 @@ async function seedUsers() {
     }
 
     // 3. Create Chef@kapila.com user
-    let chefUser = await db("users").where({ email: "Chef@kapila.com" }).first();
+    let chefUser = await db("users")
+      .where({ email: "Chef@kapila.com" })
+      .orWhere({ email: "chef@kapila.local" })
+      .orWhere({ employee_code: "KPL-CHEF" })
+      .first();
     if (!chefUser) {
       const [inserted] = await db("users").insert({
         employee_code: "KPL-CHEF",

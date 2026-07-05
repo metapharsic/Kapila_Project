@@ -112,8 +112,12 @@ const ROLE_PERMISSION_KEYS = {
   store_manager: [
     "stock.view", "stock.create", "stock.edit", "stock.delete", "stock.export", "stock.reconcile", "stock.scan",
     "issuances.view", "issuances.create", "issuances.scan", "issuances.export",
+    "indents.view", "indents.create", "indents.edit", "indents.delete", "indents.approve", "indents.export",
+    "recipes.view", "recipes.create", "recipes.edit",
     "scan.indent", "scan.purchase", "scan.text",
     "audit.view", "audit.create", "audit.enter_counts",
+    "purchase_orders.view", "purchase_orders.create", "grn.view", "suppliers.view",
+    "reorder_points.view",
   ],
   chef: [
     "recipes.view", "recipes.create", "recipes.edit", "recipes.delete",

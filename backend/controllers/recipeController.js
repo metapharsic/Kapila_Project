@@ -23,9 +23,18 @@ async function getRecipeWithItems(id) {
 async function listRecipes(req, res, next) {
   try {
     const recipes = await db("recipes").select("*").orderBy("name", "asc");
-    const withItems = await Promise.all(recipes.map(async (r) => {
-      const items = await db("recipe_items").where("recipe_id", r.id).select("*");
-      return { ...r, items };
+    const recipeIds = recipes.map(r => r.id);
+    const allItems = recipeIds.length ? await db("recipe_items").whereIn("recipe_id", recipeIds) : [];
+    
+    const itemsByRecipe = {};
+    allItems.forEach(item => {
+      if (!itemsByRecipe[item.recipe_id]) itemsByRecipe[item.recipe_id] = [];
+      itemsByRecipe[item.recipe_id].push(item);
+    });
+
+    const withItems = recipes.map(r => ({
+      ...r,
+      items: itemsByRecipe[r.id] || []
     }));
     res.json({ success: true, data: withItems });
   } catch (err) {
@@ -220,6 +229,38 @@ async function removeMenu(req, res, next) {
   }
 }
 
+async function getExpirySuggestions(req, res, next) {
+  try {
+    const { generateExpiryMenuSuggestions } = require("../services/localAI");
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const soon = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+
+    const expiringItems = await db("stock")
+      .where("remaining", ">", 0)
+      .whereBetween("expiry_date", [todayStr, soon])
+      .select("name", "remaining", "unit", "expiry_date");
+
+    if (expiringItems.length === 0) {
+      return res.json({ success: true, data: [] });
+    }
+
+    const recipes = await db("recipes").select("id", "name", "category");
+    const recipeItems = await db("recipe_items").select("recipe_id", "item_name", "base_qty", "unit");
+
+    const recipeMap = recipes.map(r => ({
+      id: r.id,
+      name: r.name,
+      category: r.category,
+      ingredients: recipeItems.filter(ri => ri.recipe_id === r.id).map(ri => ({ name: ri.item_name, qty: ri.base_qty, unit: ri.unit }))
+    }));
+
+    const suggestions = await generateExpiryMenuSuggestions(expiringItems, recipeMap);
+    res.json({ success: true, data: suggestions });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   listRecipes,
   createRecipe,
@@ -228,5 +269,6 @@ module.exports = {
   listMenu,
   createMenu,
   updateMenu,
-  removeMenu
+  removeMenu,
+  getExpirySuggestions
 };

@@ -1,5 +1,8 @@
 const db = require("../db");
 const { applyDepartmentScope, assertDepartmentAccess } = require("../services/permissionService");
+const { getConversionMultiplier, normalizeUnit } = require("../utils/units");
+const { auditLog } = require("../services/auditService");
+const { publish } = require("../services/kafkaProducer");
 
 // GET /api/issuances
 // Query params: dept, date_from, date_to, scanned, q, page, limit, sort, order
@@ -28,7 +31,7 @@ async function list(req, res, next) {
     const issuances = await listQuery
       .select("issuances.*", db.raw("COALESCE(indents.indent_type, 'routine') as indent_type"))
       .leftJoin("indents", "issuances.indent_id", "indents.id")
-      .orderBy(`issuances.${sort}`, order)
+      .orderBy(`issuances.${sort}`, order).orderBy("issuances.id", "desc")
       .offset(offset).limit(limit);
 
     const ids = issuances.map((i) => i.id);
@@ -76,16 +79,37 @@ async function create(req, res, next) {
         let toDeduct = parseFloat(it.issued);
         if (toDeduct <= 0) continue;
 
-        // Fetch all active stock batches for this item, sorted by date asc (oldest first), then id asc
+        // Fetch active stock batches — match by item_code (reliable) with name
+        // fallback for legacy rows. OCR names ("BAKING") differ from stock
+        // names ("Baking Powder"), so name-only matching finds nothing.
+        // FEFO: soonest expiry drains first (nulls = no expiry, sort last).
+        // Falls back to received date/id as tiebreak for batches with no
+        // expiry_date or a shared expiry.
         const batches = await trx("stock")
-          .whereRaw("LOWER(name) = LOWER(?)", [it.name])
+          .where((qb) => {
+            if (it.item_code) qb.where("item_code", it.item_code);
+            else qb.whereRaw("LOWER(name) = LOWER(?)", [it.name]);
+          })
           .andWhere("remaining", ">", 0)
+          .orderByRaw("expiry_date ASC NULLS LAST")
           .orderBy("date", "asc")
           .orderBy("id", "asc");
 
+        if (batches.length === 0) {
+          throw new Error(`Insufficient stock for '${it.name}'. Requested: ${toDeduct} ${it.unit || "units"}, no batches available.`);
+        }
+
+        const stockUnit = batches[0].unit || "kg";
+        const multiplier = getConversionMultiplier(it.unit || stockUnit, stockUnit);
+        if (multiplier === null) {
+          throw new Error(`Incompatible units for '${it.name}'. Cannot convert requested unit '${it.unit}' to stock unit '${stockUnit}'.`);
+        }
+
+        toDeduct = toDeduct * multiplier;
+
         const totalAvailable = batches.reduce((sum, b) => sum + parseFloat(b.remaining), 0);
         if (totalAvailable < toDeduct) {
-          throw new Error(`Insufficient stock for '${it.name}'. Requested: ${toDeduct} ${it.unit}, Available: ${totalAvailable} ${it.unit}`);
+          throw new Error(`Insufficient stock for '${it.name}'. Requested: ${parseFloat(it.issued)} ${it.unit || stockUnit} (${toDeduct.toFixed(2)} ${stockUnit}), Available: ${totalAvailable} ${stockUnit}`);
         }
 
         for (const batch of batches) {
@@ -107,7 +131,8 @@ async function create(req, res, next) {
         }
       }
 
-      // Update linked indent logic for partial issuances
+      // Update linked indent logic for partial issuances — original requested qty
+      // is kept intact for audit; only issued_qty accumulates.
       if (indent_id) {
         for (const it of items) {
           const issuedQty = parseFloat(it.issued);
@@ -116,26 +141,123 @@ async function create(req, res, next) {
               .where({ indent_id, name: it.name })
               .first();
             if (indentItem) {
-              const remainingQty = parseFloat(indentItem.qty) - issuedQty;
-              if (remainingQty <= 0) {
-                await trx("indent_items").where("id", indentItem.id).delete();
-              } else {
-                await trx("indent_items").where("id", indentItem.id).update({ qty: remainingQty });
-              }
+              const newIssued = Math.min(
+                parseFloat(indentItem.qty),
+                parseFloat(indentItem.issued_qty || 0) + issuedQty
+              );
+              await trx("indent_items").where("id", indentItem.id).update({ issued_qty: newIssued });
             }
           }
         }
 
-        const remainingItems = await trx("indent_items").where("indent_id", indent_id);
-        if (remainingItems.length === 0) {
-          await trx("indents").where("id", indent_id).update({ status: "issued" });
+        const allItems = await trx("indent_items").where("indent_id", indent_id);
+        const fullyIssued = allItems.length > 0 &&
+          allItems.every((i) => parseFloat(i.issued_qty || 0) >= parseFloat(i.qty));
+        const anyIssued = allItems.some((i) => parseFloat(i.issued_qty || 0) > 0);
+        const nextStatus = fullyIssued ? "issued" : anyIssued ? "partial" : null;
+        if (nextStatus) {
+          await trx("indents").where("id", indent_id).update({ status: nextStatus });
         }
       }
 
       return { ...iss, items: savedItems };
     });
 
-    res.status(201).json({ success: true, data: issuance });
+    await auditLog(req, { action: "issuances.create", resource: "issuances", resourceId: issuance.id, after: issuance });
+
+    const { checkHighValueAlert } = require("../utils/highValueAlert");
+    checkHighValueAlert({
+      module: "issuance",
+      id: issuance.id,
+      dept: issuance.dept,
+      creatorUserId: req.user.id,
+      lineItems: issuance.items.map((it) => ({
+        name: it.name,
+        qty: parseFloat(it.issued) || 0,
+        value: (parseFloat(it.issued) || 0) * (parseFloat(it.unit_price) || 0),
+      })),
+      occurredAt: new Date(issuance.created_at || Date.now()),
+    });
+
+    // AI-standard enhancement #2: real-time anomaly flag, not just the
+    // nightly cron (cron/anomalyDetector.js). Reuses its same threshold
+    // logic so "suspicious" means the same thing in both places. Flags only
+    // — never blocks the issuance, since a false positive must never trap
+    // a legitimate large order (same non-blocking principle as the FEFO fix).
+    const anomalies = [];
+    try {
+      const { getThreshold } = require("../cron/anomalyDetector");
+      const sevenDaysAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+      for (const it of issuance.items) {
+        const issuedQty = parseFloat(it.issued);
+        if (issuedQty <= 0) continue;
+
+        const baseline = await db("issuance_items as ii")
+          .join("issuances as i", "i.id", "ii.issuance_id")
+          .where("i.dept", issuance.dept)
+          .andWhere("ii.name", it.name)
+          .andWhere("i.date", ">=", sevenDaysAgo)
+          .andWhere("i.date", "<", issuance.date)
+          .avg("ii.issued as avg_issued")
+          .count("ii.id as sample_count")
+          .first();
+
+        const avgIssued = parseFloat(baseline?.avg_issued) || 0;
+        const sampleCount = parseInt(baseline?.sample_count || 0, 10);
+        if (sampleCount < 2 || avgIssued <= 0) continue; // not enough history to judge
+
+        const threshold = getThreshold(issuance.dept, it.name);
+        if (issuedQty > avgIssued * threshold) {
+          const spikePct = (((issuedQty / avgIssued) - 1) * 100).toFixed(1);
+          anomalies.push({ item: it.name, issued: issuedQty, baseline_avg: avgIssued, spike_pct: parseFloat(spikePct) });
+
+          await db("anomaly_alerts").insert({
+            item: it.name,
+            department: issuance.dept,
+            date: issuance.date,
+            baseline_ratio: avgIssued,
+            current_ratio: issuedQty,
+            severity: "Critical",
+            description: `Real-time flag on issuance #${issuance.id}: ${it.name} issued ${issuedQty} vs 7-day avg ${avgIssued.toFixed(2)} (+${spikePct}%).`,
+            status: "UNREAD",
+          });
+
+          publish("issuance-events", {
+            type: "issuance.anomaly",
+            issuance_id: issuance.id,
+            dept: issuance.dept,
+            item: it.name,
+            issued: issuedQty,
+            baseline_avg: avgIssued,
+            spike_pct: parseFloat(spikePct),
+          });
+        }
+      }
+    } catch (anomalyErr) {
+      console.error("[Issuance] Real-time anomaly check failed (non-blocking):", anomalyErr.message);
+    }
+
+    // Kafka is the sync bus — kafkaConsumer.js reacts to this event and runs
+    // the reorder-breach check itself, decoupled from this request. If the
+    // broker is unreachable, publish() returns false and we fall back to
+    // running the check in-process so a downed broker never silently
+    // disables auto-PO drafting.
+    const eventItems = items.map((it) => ({ name: it.name, qty: parseFloat(it.issued) || 0 }));
+    publish("issuance-events", {
+      type: "issuance.create",
+      id: issuance.id,
+      dept: issuance.dept,
+      indent_id: issuance.indent_id,
+      items: eventItems,
+      creator_user_id: req.user.id,
+    }).then((delivered) => {
+      if (!delivered) {
+        const { checkAndDraftReorderPOs } = require("../services/reorderAutoPO");
+        checkAndDraftReorderPOs(eventItems, `issuance #${issuance.id} (Kafka fallback)`, req.user.id).catch(() => {});
+      }
+    });
+
+    res.status(201).json({ success: true, data: issuance, anomalies });
   } catch (err) { next(err); }
 }
 
@@ -163,6 +285,10 @@ async function remove(req, res, next) {
           .first();
 
         if (lastBatch) {
+          const multiplier = getConversionMultiplier(it.unit || lastBatch.unit, lastBatch.unit);
+          if (multiplier !== null) {
+            toRevert = toRevert * multiplier;
+          }
           await trx("stock")
             .where("id", lastBatch.id)
             .update({ remaining: parseFloat(lastBatch.remaining) + toRevert });
@@ -213,8 +339,204 @@ async function remove(req, res, next) {
       await trx("issuances").where("id", iss.id).delete();
     });
 
+    publish("issuance-events", {
+      type: "issuance.delete",
+      id: iss.id,
+      dept: iss.dept,
+      indent_id: iss.indent_id,
+    });
+
     res.json({ success: true, message: "Issuance deleted and stock reverted." });
   } catch (err) { next(err); }
 }
 
-module.exports = { list, create, remove };
+async function bulkPreview(req, res, next) {
+  try {
+    const indents = await db("indents")
+      .where("status", "approved")
+      .select("*")
+      .orderBy("created_at", "desc");
+
+    const indentIds = indents.map(i => i.id);
+    const indentItems = indentIds.length
+      ? await db("indent_items").whereIn("indent_id", indentIds).select("*")
+      : [];
+
+    const uniqueNames = [...new Set(indentItems.map(it => it.name.toLowerCase()))];
+    const stock = uniqueNames.length
+      ? await db("stock")
+          .whereIn(db.raw("LOWER(name)"), uniqueNames)
+          .andWhere("remaining", ">", 0)
+          .select("name", "remaining", "unit")
+      : [];
+
+    const stockMap = {};
+    stock.forEach(s => {
+      const key = s.name.toLowerCase();
+      if (!stockMap[key]) stockMap[key] = { remaining: 0, unit: s.unit };
+      stockMap[key].remaining += parseFloat(s.remaining);
+    });
+
+    const itemTotals = {};
+    indentItems.forEach(it => {
+      const key = it.name.toLowerCase();
+      if (!itemTotals[key]) {
+        itemTotals[key] = { name: it.name, requested: 0, available: stockMap[key]?.remaining || 0, unit: it.unit };
+      }
+      itemTotals[key].requested += parseFloat(it.qty);
+    });
+
+    const shortfalls = Object.values(itemTotals).filter(t => t.requested > t.available);
+
+    const indentsEnriched = indents.map(ind => ({
+      ...ind,
+      items: indentItems.filter(it => it.indent_id === ind.id)
+    }));
+
+    res.json({
+      success: true,
+      data: {
+        indents: indentsEnriched,
+        shortfalls
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function bulkIssue(req, res, next) {
+  try {
+    const { indentIds } = req.body;
+    if (!indentIds || !Array.isArray(indentIds) || indentIds.length === 0) {
+      return res.status(400).json({ success: false, error: "indentIds must be a non-empty array." });
+    }
+
+    const indents = await db("indents").whereIn("id", indentIds).andWhere("status", "approved");
+    if (indents.length !== indentIds.length) {
+      return res.status(400).json({ success: false, error: "One or more selected indents are not in approved status or do not exist." });
+    }
+
+    const indentItems = await db("indent_items").whereIn("indent_id", indentIds);
+
+    // Canonical grouping key: item_code when present (reliable), else name.
+    // OCR names drift from stock names, so item_code is the trustworthy join.
+    const keyOf = (it) => it.item_code || `name:${(it.name || "").toLowerCase()}`;
+    const codes = [...new Set(indentItems.map(it => it.item_code).filter(Boolean))];
+    const names = [...new Set(indentItems.filter(it => !it.item_code).map(it => it.name.toLowerCase()))];
+
+    const stock = (codes.length || names.length)
+      ? await db("stock")
+          .where((qb) => {
+            if (codes.length) qb.orWhereIn("item_code", codes);
+            if (names.length) qb.orWhereIn(db.raw("LOWER(name)"), names);
+          })
+          .andWhere("remaining", ">", 0)
+          .select("id", "name", "item_code", "remaining", "unit", "price")
+          .orderByRaw("expiry_date ASC NULLS LAST") // FEFO: soonest expiry drains first
+          .orderBy("date", "asc")
+          .orderBy("id", "asc")
+      : [];
+
+    const stockByItem = {};
+    stock.forEach(s => {
+      // index each batch under both its code and its name so either key resolves it
+      const keys = [s.item_code, `name:${(s.name || "").toLowerCase()}`].filter(Boolean);
+      keys.forEach(k => {
+        if (!stockByItem[k]) stockByItem[k] = [];
+        if (!stockByItem[k].includes(s)) stockByItem[k].push(s);
+      });
+    });
+
+    const itemTotals = {};
+    indentItems.forEach(it => {
+      const key = keyOf(it);
+      if (!itemTotals[key]) itemTotals[key] = 0;
+      itemTotals[key] += parseFloat(it.qty);
+    });
+
+    const allocationFactors = {};
+    Object.keys(itemTotals).forEach(key => {
+      const available = (stockByItem[key] || []).reduce((sum, b) => sum + parseFloat(b.remaining), 0);
+      const requested = itemTotals[key] || 0;
+      allocationFactors[key] = requested > 0 ? Math.min(1, available / requested) : 1;
+    });
+
+    const today = new Date().toISOString().slice(0, 10);
+
+    await db.transaction(async (trx) => {
+      for (const ind of indents) {
+        const itemsToIssue = indentItems.filter(it => it.indent_id === ind.id);
+        const [iss] = await trx("issuances")
+          .insert({ indent_id: ind.id, dept: ind.dept, date: today, scanned: false })
+          .returning("*");
+
+        const issRows = [];
+        for (const it of itemsToIssue) {
+          const key = keyOf(it);
+          const factor = allocationFactors[key] || 1;
+          const issuedQty = Math.round(parseFloat(it.qty) * factor * 100) / 100;
+
+          issRows.push({
+            issuance_id: iss.id,
+            name: it.name,
+            qty: it.qty,
+            issued: issuedQty,
+            unit: it.unit,
+            item_code: it.item_code,
+            unit_price: 0
+          });
+
+          // FIFO Stock deduction — convert indent unit → stock unit first
+          const batches = stockByItem[key] || [];
+          const stockUnit = batches.length ? (batches[0].unit || "kg") : (it.unit || "kg");
+          const multiplier = getConversionMultiplier(it.unit || stockUnit, stockUnit);
+          if (multiplier === null) {
+            throw new Error(`Incompatible units for '${it.name}'. Cannot convert '${it.unit}' to stock unit '${stockUnit}'.`);
+          }
+          let toDeduct = issuedQty * multiplier;
+          for (const batch of batches) {
+            if (toDeduct <= 0) break;
+            const rem = parseFloat(batch.remaining);
+            if (rem >= toDeduct) {
+              await trx("stock").where("id", batch.id).update({ remaining: rem - toDeduct });
+              batch.remaining = rem - toDeduct;
+              toDeduct = 0;
+            } else {
+              await trx("stock").where("id", batch.id).update({ remaining: 0 });
+              batch.remaining = 0;
+              toDeduct -= rem;
+            }
+          }
+        }
+
+        if (issRows.length > 0) {
+          await trx("issuance_items").insert(issRows);
+        }
+
+        await trx("indents").where("id", ind.id).update({ status: "issued" });
+
+        const eventItems = itemsToIssue.map((it) => ({ name: it.name, qty: parseFloat(it.qty) || 0 }));
+        publish("issuance-events", {
+          type: "issuance.create",
+          id: iss.id,
+          dept: iss.dept,
+          indent_id: ind.id,
+          items: eventItems,
+          creator_user_id: req.user.id,
+        }).then((delivered) => {
+          if (!delivered) {
+            const { checkAndDraftReorderPOs } = require("../services/reorderAutoPO");
+            checkAndDraftReorderPOs(eventItems, `issuance #${iss.id} (bulk, Kafka fallback)`, req.user.id).catch(() => {});
+          }
+        });
+      }
+    });
+
+    res.json({ success: true, message: `Successfully issued ${indents.length} indents in bulk.` });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { list, create, remove, bulkPreview, bulkIssue };

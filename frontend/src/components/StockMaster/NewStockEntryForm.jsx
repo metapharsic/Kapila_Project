@@ -33,8 +33,23 @@ export function NewStockEntryForm({ onSuccess, reorderItem }) {
   const [importText, setImportText]           = useState("");
   const [activeRowIdx, setActiveRowIdx]       = useState(null);
   const [expandedCards, setExpandedCards]     = useState({});
-
+  const [purchaseOrders, setPurchaseOrders]   = useState([]);
+  const [selectedPoId, setSelectedPoId]       = useState("");
+  const [supplierReliability, setSupplierReliability] = useState(null);
+ 
   const { listening, interimText, startRecording, stopRecording } = useLocalSpeech();
+ 
+  useEffect(() => {
+    const fetchPOs = async () => {
+      try {
+        const res = await api.purchaseOrders.list({ page: 1, limit: 100, status: "Sent" });
+        setPurchaseOrders(res.data || []);
+      } catch (err) {
+        console.error("Failed to load POs in form", err);
+      }
+    };
+    fetchPOs();
+  }, []);
 
   useEffect(() => {
     if (reorderItem) {
@@ -50,6 +65,61 @@ export function NewStockEntryForm({ onSuccess, reorderItem }) {
     }
   }, [reorderItem]);
 
+  const handlePOChange = async (poId) => {
+    setSelectedPoId(poId);
+    if (!poId) {
+      setSupplierReliability(null);
+      return;
+    }
+    setMsg("Loading PO details...");
+    try {
+      const res = await api.purchaseOrders.getOne(poId);
+      if (res.success && res.data) {
+        const po = res.data;
+        const newItems = (po.items || []).map(it => ({
+          id: Date.now() + Math.random(),
+          name: it.name,
+          qty: it.qty?.toString() || "",
+          price: it.unit_price?.toString() || "",
+          unit: it.unit || "kg",
+          item_code: it.item_code || "",
+          expiry_date: "",
+          min_alert_qty: "",
+          po_matched: true,
+          po_qty: it.qty,
+          po_price: it.unit_price
+        }));
+        setForm(prev => ({
+          ...prev,
+          supplier: po.supplier_name || prev.supplier,
+          items: newItems
+        }));
+        if (isMobile) {
+          setExpandedCards(Object.fromEntries(newItems.map(it => [it.id, false])));
+        }
+        if (po.supplier_id) {
+          try {
+            const supRes = await api.suppliers.performance(po.supplier_id);
+            if (supRes.success && supRes.data && supRes.data.supplier) {
+              setSupplierReliability(supRes.data.supplier.reliability_score);
+            }
+          } catch (e) {
+            console.error("Failed to fetch supplier performance", e);
+          }
+        } else {
+          setSupplierReliability(null);
+        }
+        setMsg(`Loaded PO ${po.po_number} details ✓`);
+      } else {
+        setMsg("Failed to load PO details.");
+      }
+    } catch (err) {
+      setMsg("Error loading PO details: " + err.message);
+    } finally {
+      setTimeout(() => setMsg(""), 3000);
+    }
+  };
+ 
   const toggleCard = (id) => setExpandedCards(prev => ({ ...prev, [id]: !prev[id] }));
 
   const handleAutoFillLowStock = () => {
@@ -151,16 +221,17 @@ export function NewStockEntryForm({ onSuccess, reorderItem }) {
     reader.onload = async () => {
       const base64 = reader.result.split(",")[1];
       try {
-        const res = await api.scan.purchase(base64, file.type);
+        const res = await api.scan.purchase(base64, file.type, selectedPoId);
         if (res.success) {
           const newItems = res.data.items.map(it => ({
             id: Date.now() + Math.random(), name: it.name, qty: it.qty?.toString() || "",
             price: it.price?.toString() || "", unit: it.unit || "kg",
-            item_code: it.item_code || "", expiry_date: "", min_alert_qty: ""
+            item_code: it.item_code || "", expiry_date: "", min_alert_qty: "",
+            po_matched: it.po_matched, po_qty: it.po_qty, po_price: it.po_price
           }));
           setForm(prev => ({ ...prev, supplier: res.data.supplier || prev.supplier, items: newItems }));
           if (isMobile) setExpandedCards(Object.fromEntries(newItems.map(it => [it.id, false])));
-          setMsg("Bill scanned successfully ✓");
+          setMsg(res.data.po_number ? `Scanned & matched against ${res.data.po_number} ✓` : "Bill scanned successfully ✓");
         } else { setMsg("Failed to parse bill."); }
       } catch (err) { setMsg("Scan error: " + err.message); }
       finally { setScanningBill(false); e.target.value = null; setTimeout(() => setMsg(""), 3000); }
@@ -256,10 +327,38 @@ export function NewStockEntryForm({ onSuccess, reorderItem }) {
 
       {/* ── Invoice Details ── */}
       <div className="resp-form-grid" style={{ marginBottom: 16 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <Select
+            label="Link Purchase Order (Optional)"
+            value={selectedPoId}
+            onChange={(e) => handlePOChange(e.target.value)}
+            style={{ width: "100%", padding: "10px 12px", background: COLORS.bg, border: `1px solid ${COLORS.border}`, color: COLORS.text, borderRadius: 8, height: 44, fontSize: 14 }}
+          >
+            <option value="">-- Select PO --</option>
+            {purchaseOrders.map((po) => (
+              <option key={po.id} value={po.id}>
+                {po.po_number} ({po.supplier_name || "Unknown"}) - ₹{parseFloat(po.total_amount).toFixed(2)}
+              </option>
+            ))}
+          </Select>
+          {supplierReliability !== null && (
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginTop: 4 }}>
+              <span style={{ color: COLORS.muted }}>Supplier Reliability:</span>
+              <span style={{
+                fontWeight: 700,
+                color: supplierReliability >= 80 ? "#10B981" : supplierReliability >= 60 ? "#F59E0B" : "#EF4444",
+                background: supplierReliability >= 80 ? "#ECFDF5" : supplierReliability >= 60 ? "#FFFBEB" : "#FEF2F2",
+                padding: "2px 8px",
+                borderRadius: 12
+              }}>
+                {supplierReliability}%
+              </span>
+            </div>
+          )}
+        </div>
         <Input label="Supplier / Vendor"  value={form.supplier} onChange={(e) => setForm((f) => ({ ...f, supplier: e.target.value }))} placeholder="e.g. National Traders" />
         <Input label="Date received" type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} />
         <Input label="GST / Tax (%)" type="number" value={form.gst} onChange={(e) => setForm((f) => ({ ...f, gst: e.target.value }))} placeholder="0" />
-        <Input label="Total Freight (₹)" type="number" value={form.freight} onChange={(e) => setForm((f) => ({ ...f, freight: e.target.value }))} placeholder="0" />
       </div>
 
       {/* ── Purchase Items ── */}
@@ -273,13 +372,17 @@ export function NewStockEntryForm({ onSuccess, reorderItem }) {
       {/* Desktop: Excel table */}
       {!isMobile && (
         <>
-          <div className="resp-table-wrap" style={{ border: "1px solid #e2e8f0", borderRadius: 8, marginBottom: 16 }}>
-            <table className="excel-table">
+          <div className="resp-table-wrap" style={{ border: "1px solid #e2e8f0", borderRadius: 8, marginBottom: 16, overflowX: "auto" }}>
+            <table className="excel-table" style={{ minWidth: 750 }}>
               <colgroup>
-                <col style={{ width: 40 }} /><col style={{ width: "auto" }} />
-                <col style={{ width: 80 }} /><col style={{ width: 70 }} />
-                <col style={{ width: 90 }} /><col style={{ width: 110 }} />
-                <col style={{ width: 90 }} /><col style={{ width: 40 }} />
+                <col style={{ width: 40 }} />
+                <col style={{ width: 180 }} />
+                <col style={{ width: 80 }} />
+                <col style={{ width: 80 }} />
+                <col style={{ width: 100 }} />
+                <col style={{ width: 120 }} />
+                <col style={{ width: 100 }} />
+                <col style={{ width: 50 }} />
               </colgroup>
               <thead>
                 <tr>
@@ -293,9 +396,14 @@ export function NewStockEntryForm({ onSuccess, reorderItem }) {
                 {form.items.map((it, idx) => (
                   <tr key={it.id} className={`excel-row${activeRowIdx === idx ? " active-row" : ""}`} onClick={() => setActiveRowIdx(idx)}>
                     <td className="row-num">{idx + 1}</td>
-                    <td style={{ position: "relative" }}>
-                      <input className="excel-input" value={it.name} onChange={(e) => updateItem(idx, "name", e.target.value)} placeholder="Item Name" list={`stock-names-${idx}`} />
+                    <td style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                      <input className="excel-input" value={it.name} onChange={(e) => updateItem(idx, "name", e.target.value)} placeholder="Item Name" list={`stock-names-${idx}`} style={{ flex: 1 }} />
                       <datalist id={`stock-names-${idx}`}>{stockNames.map((n) => <option key={n} value={n} />)}</datalist>
+                      {it.po_matched && (
+                        <span style={{ fontSize: 10, background: "rgba(232, 168, 56, 0.15)", color: "#e8a838", padding: "2px 6px", borderRadius: 4, fontWeight: 700, marginRight: 8, flexShrink: 0 }} title={`PO Matched: Ordered Qty ${it.po_qty}, PO Rate ₹${it.po_price}`}>
+                          ✓ PO
+                        </span>
+                      )}
                     </td>
                     <td><input type="number" className="excel-input" value={it.qty} onChange={(e) => updateItem(idx, "qty", e.target.value)} placeholder="0" /></td>
                     <td><select className="excel-input" value={it.unit} onChange={(e) => updateItem(idx, "unit", e.target.value)} style={{ padding: "4px 8px", border: "none", borderRadius: 0, height: "100%" }}>{UNITS.map((u) => <option key={u}>{u}</option>)}</select></td>
@@ -339,6 +447,11 @@ export function NewStockEntryForm({ onSuccess, reorderItem }) {
                       {hasName ? it.name : "Tap to enter item details"}
                     </span>
                     {it.qty && <span style={{ fontSize: 12, color: COLORS.muted, marginLeft: 6 }}>· {it.qty} {it.unit}</span>}
+                    {it.po_matched && (
+                      <span style={{ fontSize: 10, background: "rgba(232, 168, 56, 0.15)", color: "#e8a838", padding: "2px 6px", borderRadius: 4, fontWeight: 700, marginLeft: 6 }}>
+                        ✓ PO
+                      </span>
+                    )}
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     {form.items.length > 1 && (
@@ -437,8 +550,8 @@ export function NewStockEntryForm({ onSuccess, reorderItem }) {
 
       <style dangerouslySetInnerHTML={{ __html: `
         .excel-table { width: 100%; border-collapse: collapse; margin-bottom: 0; }
-        .excel-table th { background: #f8fafc; border-bottom: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; padding: 10px; font-size: 11px; font-weight: 600; color: #475569; text-transform: uppercase; text-align: left; }
-        .excel-table td { border-bottom: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; padding: 0; position: relative; }
+        .excel-table th { background: #f8fafc; border-bottom: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; padding: 10px; font-size: 11px; font-weight: 600; color: #475569; text-transform: uppercase; text-align: left; white-space: nowrap; }
+        .excel-table td { border-bottom: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; padding: 0; position: relative; white-space: nowrap; }
         .excel-table tr.excel-row:nth-child(even) { background-color: #fafafa; }
         .excel-table tr.excel-row:hover { background-color: #f1f5f9; }
         .excel-table tr.active-row td { border-top: 2px solid #3b82f6; border-bottom: 2px solid #3b82f6; }

@@ -1,5 +1,6 @@
 const db = require("../db");
 const { getDepartmentNames } = require("../services/permissionService");
+const { publish } = require("../services/kafkaProducer");
 
 async function generateTransferNumber(dateStr) {
   const formatted = dateStr.replace(/-/g, "");
@@ -103,6 +104,7 @@ async function create(req, res, next) {
       return { ...transfer, items: saved };
     });
 
+    publish("transfer-events", { type: "transfer.create", id: result.id, transfer_number: result.transfer_number });
     res.status(201).json({ success: true, data: result });
   } catch (err) { next(err); }
 }
@@ -164,6 +166,8 @@ async function accept(req, res, next) {
 
     const updated = await db("stock_transfers").where("id", req.params.id).first();
     const updatedItems = await db("stock_transfer_items").where("transfer_id", req.params.id);
+    publish("transfer-events", { type: "transfer.accept", id: updated.id, transfer_number: updated.transfer_number, items: updatedItems.map(i => ({ item_code: i.item_code, qty: i.qty })) });
+    publish("stock-events", { type: "stock.transfer_out", transfer_id: updated.id, items: updatedItems.map(i => ({ item_code: i.item_code, qty: i.qty })) });
     res.json({ success: true, data: { ...updated, items: updatedItems } });
   } catch (err) { next(err); }
 }
@@ -192,6 +196,7 @@ async function reject(req, res, next) {
 
     const updated = await db("stock_transfers").where("id", req.params.id).first();
     const items = await db("stock_transfer_items").where("transfer_id", req.params.id);
+    publish("transfer-events", { type: "transfer.reject", id: updated.id, transfer_number: updated.transfer_number });
     res.json({ success: true, data: { ...updated, items } });
   } catch (err) { next(err); }
 }
@@ -205,6 +210,7 @@ async function remove(req, res, next) {
       return res.status(400).json({ success: false, error: "Only pending transfers can be deleted." });
 
     await db("stock_transfers").where("id", req.params.id).del();
+    publish("transfer-events", { type: "transfer.delete", id: transfer.id, transfer_number: transfer.transfer_number });
     res.json({ success: true, message: "Transfer deleted." });
   } catch (err) { next(err); }
 }

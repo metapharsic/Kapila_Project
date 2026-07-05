@@ -5,8 +5,8 @@ export default function IssuanceTopSection({
   onScan, scanning, scanText, msg,
   pendingIndents, selectedIndent, onSelectIndent, onIssue,
   issueQtys, availableStock, onQtyChange, onShowHistory,
-  confirmedItems, onToggleConfirm, isMobile = false,
-  stocks, getItemPrice,
+  confirmedItems, onToggleConfirm, onToggleAll, isMobile = false,
+  stocks, getItemPrice, getItemBaseUnit, onUnitChange,
 }) {
   if (selectedIndent) {
     return (
@@ -14,9 +14,10 @@ export default function IssuanceTopSection({
         <IssuanceItemsGrid
           selectedIndent={selectedIndent} issueQtys={issueQtys}
           availableStock={availableStock} onQtyChange={onQtyChange}
-          confirmedItems={confirmedItems} onToggleConfirm={onToggleConfirm}
+          confirmedItems={confirmedItems} onToggleConfirm={onToggleConfirm} onToggleAll={onToggleAll}
           onIssue={onIssue} onSelectIndent={onSelectIndent}
           isMobile={isMobile} stocks={stocks} getItemPrice={getItemPrice}
+          getItemBaseUnit={getItemBaseUnit} onUnitChange={onUnitChange}
         />
       </div>
     );
@@ -54,9 +55,10 @@ export default function IssuanceTopSection({
         <IssuanceItemsGrid
           selectedIndent={selectedIndent} issueQtys={issueQtys}
           availableStock={availableStock} onQtyChange={onQtyChange}
-          confirmedItems={confirmedItems} onToggleConfirm={onToggleConfirm}
+          confirmedItems={confirmedItems} onToggleConfirm={onToggleConfirm} onToggleAll={onToggleAll}
           onIssue={onIssue} onSelectIndent={onSelectIndent}
           isMobile={false} stocks={stocks} getItemPrice={getItemPrice}
+          getItemBaseUnit={getItemBaseUnit} onUnitChange={onUnitChange}
         />
       </div>
     </div>

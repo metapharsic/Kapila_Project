@@ -1,6 +1,9 @@
 const { z } = require("zod");
+const { CANONICAL_UNITS } = require("../utils/units");
 
-const UNITS = ["kg", "g", "L", "ml", "pcs", "dozen", "box", "plates", "portions"];
+// Single source of truth — mirrors normalizeUnit() output so scan-canonicalized
+// units (bottle/pkt/tin/jar/bulk) pass validation instead of throwing.
+const UNITS = CANONICAL_UNITS;
 
 const STATUSES = ["pending", "issued", "cancelled"];
 
@@ -15,6 +18,7 @@ const schemas = {
     expiry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
     min_alert_qty: z.number().positive().optional().nullable(),
     item_code: z.string().min(1).max(20).optional().nullable(),
+    category: z.string().max(60).optional().nullable(),
   }),
   indent: z.object({
     dept: z.string().min(1).max(100),
@@ -39,7 +43,8 @@ const schemas = {
   production: z.object({
     dept: z.string().min(1).max(100),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    plates: z.number().int().positive(),
+    item_name: z.string().min(1).max(100),
+    plates: z.number().int().nonnegative(),
     notes: z.string().max(500).optional(),
   }),
   leftover: z.object({
@@ -48,6 +53,7 @@ const schemas = {
     item: z.string().min(1).max(100),
     qty: z.number().positive(),
     unit: z.enum(UNITS),
+    carried_forward: z.boolean().optional().default(true),
   }),
   supplier: z.object({
     name: z.string().min(1).max(100),
@@ -65,7 +71,7 @@ const schemas = {
   purchase_order: z.object({
     supplier_id: z.number().int().positive(),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    status: z.enum(["Draft", "Sent", "Received", "Cancelled"]).optional(),
+    status: z.enum(["Draft", "Pending", "Approved", "Rejected", "Sent", "Received", "Cancelled"]).optional(),
     notes: z.string().optional().nullable(),
     items: z.array(z.object({
       item_code: z.string().min(1).max(20),

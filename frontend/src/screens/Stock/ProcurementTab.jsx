@@ -15,13 +15,13 @@ const ProcurementTab = ({ procurementLoading, procurementData }) => {
       {/* Recent POs */}
       <div>
         <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 10 }}>Recent Purchase Orders</p>
-        {procurementData.recentPOs.length === 0 ? (
+        {(procurementData.recentPOs || []).length === 0 ? (
           <p style={{ color: COLORS.muted, fontSize: 12 }}>No POs yet.</p>
         ) : (
           <table style={{ fontSize: 12 }}>
             <thead><tr><th>PO #</th><th>Supplier</th><th>Date</th><th>Status</th><th>Total</th></tr></thead>
             <tbody>
-              {procurementData.recentPOs.map((po) => {
+              {(procurementData.recentPOs || []).map((po) => {
                 const statusColor = { Draft: COLORS.muted, Sent: COLORS.accent, Received: COLORS.success, Cancelled: COLORS.coral }[po.status] || COLORS.muted;
                 return (
                   <tr key={po.id}>
@@ -41,13 +41,13 @@ const ProcurementTab = ({ procurementLoading, procurementData }) => {
       {/* Recent GRNs */}
       <div>
         <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 10 }}>Recent Goods Receipts</p>
-        {procurementData.recentGRNs.length === 0 ? (
+        {(procurementData.recentGRNs || []).length === 0 ? (
           <p style={{ color: COLORS.muted, fontSize: 12 }}>No GRNs yet.</p>
         ) : (
           <table style={{ fontSize: 12 }}>
             <thead><tr><th>GRN #</th><th>Supplier</th><th>Date</th><th>Invoice</th><th>Total</th></tr></thead>
             <tbody>
-              {procurementData.recentGRNs.map((g) => (
+              {(procurementData.recentGRNs || []).map((g) => (
                 <tr key={g.id}>
                   <td style={{ fontFamily: "monospace", color: COLORS.teal, fontSize: 11 }}>{g.grn_number}</td>
                   <td style={{ fontWeight: 500 }}>{g.supplier_name}</td>
@@ -65,10 +65,10 @@ const ProcurementTab = ({ procurementLoading, procurementData }) => {
       <div style={{ gridColumn: "1 / -1" }}>
         <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 10 }}>Registered Suppliers</p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-          {procurementData.suppliers.length === 0 ? (
+          {(procurementData.suppliers || []).length === 0 ? (
             <p style={{ color: COLORS.muted, fontSize: 12 }}>No suppliers registered. Go to Suppliers to add vendors.</p>
           ) : (
-            procurementData.suppliers.map((s) => (
+            (procurementData.suppliers || []).map((s) => (
               <div key={s.id} style={{ background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: "10px 14px", minWidth: 160 }}>
                 <p style={{ fontWeight: 600, fontSize: 13, color: COLORS.text }}>{s.name}</p>
                 {s.phone && <p style={{ fontSize: 11, color: COLORS.muted, marginTop: 3 }}>📞 {s.phone}</p>}

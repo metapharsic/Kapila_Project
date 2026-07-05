@@ -84,7 +84,9 @@ export default function Dashboard() {
   const [bestRates, setBestRates] = useState([]);
   const [priceTrend, setPriceTrend] = useState({ name: "Trend", data: [] });
   const [pendingPOs, setPendingPOs] = useState(0);
+  const [anomalies, setAnomalies] = useState([]);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [indentFunnel, setIndentFunnel] = useState(null);
   
   // Clock Tick
   useEffect(() => {
@@ -96,10 +98,13 @@ export default function Dashboard() {
   const fetchAllData = async () => {
     try {
       // 1. Fetch main dashboard summary & audits summary
-      const [summaryRes, auditSummaryRes] = await Promise.all([
+      const [summaryRes, auditSummaryRes, anomaliesRes, indentFunnelRes] = await Promise.all([
         api.dashboard.summary(todayStr()),
-        api.audits.summary().catch(() => ({ data: { open: 0 } }))
+        api.audits.summary().catch(() => ({ data: { open: 0 } })),
+        api.anomalies.list({ status: "UNREAD" }).catch(() => ({ data: [] })),
+        api.dashboard.indentFunnel().catch(() => ({ data: null }))
       ]);
+      setIndentFunnel(indentFunnelRes.data);
       
       // 2. Fetch recent lists to build activity feed & other widgets
       // We limit to 15 to get enough recent events to sort
@@ -133,9 +138,9 @@ export default function Dashboard() {
       };
 
       addEvents(stockRes.data, "stock", THEME.success, (item) => `Received ${item.qty} ${item.unit} of ${item.name}`);
-      addEvents(indentsRes.data, "indent", THEME.primary, (item) => `New indent requested by ${item.department || "Unknown Department"}`);
-      addEvents(issuancesRes.data, "issuance", THEME.neutral, (item) => `Issued items to ${item.department || "Unknown Department"}`);
-      addEvents(prodRes.data, "production", THEME.primary, (item) => `Produced ${item.plates || 0} plates for ${item.department || "Unknown Department"}`);
+      addEvents(indentsRes.data, "indent", THEME.primary, (item) => `New indent requested by ${item.dept || item.department || "Unknown Department"}`);
+      addEvents(issuancesRes.data, "issuance", THEME.neutral, (item) => `Issued items to ${item.dept || item.department || "Unknown Department"}`);
+      addEvents(prodRes.data, "production", THEME.primary, (item) => `Produced ${item.plates || 0} plates for ${item.dept || item.department || "Unknown Department"}`);
       addEvents(leftRes.data, "leftover", THEME.warning, (item) => `Logged ${item.qty} leftover for ${item.item}`);
       
       // Add alerts as events
@@ -173,6 +178,9 @@ export default function Dashboard() {
           .reverse();
       if (tData.length === 0) tData.push({val: 0});
       setPriceTrend({ name: trendName, data: tData });
+
+      setPendingPOs(poRes.data?.filter(po => po.status !== "Received").length || 0);
+      setAnomalies(anomaliesRes.data || []);
 
       setError(null);
     } catch (err) {
@@ -230,11 +238,11 @@ export default function Dashboard() {
   
   // KPI Config
   const kpiCards = [
-    { label: "Total Stock Items", value: kpis.total_stock || 0, color: THEME.primary, delta: "Active inventory", icon: <Package size={18} /> },
-    { label: "Pending Indents", value: kpis.pending_indents || 0, color: (kpis.pending_indents || 0) > 0 ? THEME.warning : THEME.success, delta: (kpis.pending_indents || 0) > 0 ? "Requires action" : "All cleared", icon: <ClipboardList size={18} /> },
-    { label: "Today's Issuances", value: kpis.today_issuances || 0, color: THEME.success, delta: "Issued today", icon: <Send size={18} /> },
-    { label: "Plates Produced", value: kpis.today_plates || 0, color: THEME.primary, delta: "Across all depts", icon: <ChefHat size={18} /> },
-    { label: "Leftover Qty", value: kpis.today_leftovers || 0, color: (kpis.today_leftovers || 0) > 0 ? THEME.warning : THEME.success, delta: "Recorded today", icon: <ArchiveRestore size={18} /> },
+    { label: "Total Stock Items", value: kpis.total_stock || 0, color: THEME.primary, delta: "Active inventory", icon: <Package size={18} />, onClick: () => setCurrentScreen("stock") },
+    { label: "Pending Indents", value: kpis.pending_indents || 0, color: (kpis.pending_indents || 0) > 0 ? THEME.warning : THEME.success, delta: (kpis.pending_indents || 0) > 0 ? "Requires action" : "All cleared", icon: <ClipboardList size={18} />, onClick: () => setCurrentScreen("indent") },
+    { label: "Today's Issuances", value: kpis.today_issuances || 0, color: THEME.success, delta: "Issued today", icon: <Send size={18} />, onClick: () => setCurrentScreen("issuance") },
+    { label: "Plates Produced", value: kpis.today_plates || 0, color: THEME.primary, delta: "Across all depts", icon: <ChefHat size={18} />, onClick: () => setCurrentScreen("production") },
+    { label: "Leftover Qty", value: kpis.today_leftovers || 0, color: (kpis.today_leftovers || 0) > 0 ? THEME.warning : THEME.success, delta: "Recorded today", icon: <ArchiveRestore size={18} />, onClick: () => setCurrentScreen("production") },
     { label: "Overall Waste Rate", value: wasteRate, formatter: (v) => v.toFixed(1) + "%", color: (kpis.today_plates || 0) === 0 ? THEME.neutral : wasteRate > 2 ? THEME.danger : wasteRate > 1 ? THEME.warning : THEME.success, delta: (kpis.today_plates || 0) === 0 ? "No production" : wasteRate > 2 ? "Above target" : "On track", icon: <Trash2 size={18} /> },
     {
       label: "Open Audits",
@@ -323,6 +331,41 @@ export default function Dashboard() {
           </div>
         </Card>
         
+        {/* SECTION 1.5: SECURITY & ANOMALIES */}
+        {anomalies.length > 0 && (
+          <Card style={{ padding: "16px 24px", borderLeft: `4px solid ${THEME.danger}`, backgroundColor: `${THEME.danger}08` }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+              <AlertTriangle size={20} color={THEME.danger} />
+              <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 600, color: THEME.danger }}>Security & Anomalies Detected</h3>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {anomalies.map(alert => (
+                <div key={alert.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", backgroundColor: THEME.card, padding: "12px 16px", borderRadius: 8, border: `1px solid ${THEME.border}` }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: THEME.text }}>{alert.department} - {alert.item}</div>
+                    <div style={{ fontSize: 13, color: THEME.muted, marginTop: 4 }}>{alert.description}</div>
+                  </div>
+                  <button
+                    onClick={async () => {
+                      try {
+                        await api.anomalies.update(alert.id, { status: "RESOLVED" });
+                        setAnomalies(prev => prev.filter(a => a.id !== alert.id));
+                      } catch(e) {
+                        console.error("Failed to resolve alert", e);
+                      }
+                    }}
+                    style={{
+                      background: THEME.success, color: "#fff", border: "none", padding: "6px 12px", borderRadius: 6, cursor: "pointer", fontSize: 13, fontWeight: 500
+                    }}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
+        
         {/* SECTION 2: KPI SUMMARY ROW */}
         <div className="dash-grid-auto-fit" style={{ display: "grid", gap: "20px" }}>
           {kpiCards.map((kpi, i) => {
@@ -372,7 +415,7 @@ export default function Dashboard() {
             <SectionTitle title="Weekly Waste Trend" />
             <div style={{ height: "240px", width: "100%" }}>
               {weekly_waste && weekly_waste.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="99%" height="100%" minWidth={1} minHeight={1}>
                   <AreaChart data={weekly_waste} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                     <defs>
                       <linearGradient id="colorWaste" x1="0" y1="0" x2="0" y2="1">
@@ -414,7 +457,7 @@ export default function Dashboard() {
             <SectionTitle title="Production by Dept" />
             <div style={{ height: "240px", width: "100%" }}>
               {dept_stats && dept_stats.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="99%" height="100%" minWidth={1} minHeight={1}>
                   <BarChart data={dept_stats} layout="vertical" margin={{ top: 0, right: 30, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke={THEME.border} />
                     <XAxis type="number" hide />
@@ -451,7 +494,7 @@ export default function Dashboard() {
             <div style={{ flex: 1, position: "relative" }}>
               {kpis.total_stock > 0 ? (
                 <>
-                  <ResponsiveContainer width="100%" height={160}>
+                  <ResponsiveContainer width="99%" height={160} minWidth={1} minHeight={1}>
                     <PieChart>
                       <Pie
                         data={pieData}
@@ -547,6 +590,38 @@ export default function Dashboard() {
               </table>
             </div>
           </Card>
+
+          {/* Panel D2 - Indent Pipeline (funnel + stuck indents) */}
+          {indentFunnel && (
+            <Card style={{ padding: "20px", display: "flex", flexDirection: "column" }}>
+              <SectionTitle title="Indent Pipeline" />
+              <div style={{ display: "flex", gap: 16, marginBottom: 16, flexWrap: "wrap" }}>
+                {["pending", "approved", "partial", "issued", "cancelled"].map((s) => (
+                  <div key={s} style={{ textAlign: "center" }}>
+                    <div style={{ fontSize: 22, fontWeight: 700, color: s === "approved" && indentFunnel.stuck?.length ? THEME.danger : THEME.text }}>
+                      {indentFunnel.funnel[s] || 0}
+                    </div>
+                    <div style={{ fontSize: 10, textTransform: "uppercase", color: THEME.muted, letterSpacing: "0.05em" }}>{s}</div>
+                  </div>
+                ))}
+              </div>
+              {indentFunnel.stuck?.length > 0 && (
+                <div style={{ flex: 1, overflowY: "auto", maxHeight: 200 }}>
+                  <p style={{ fontSize: 11, fontWeight: 700, color: THEME.danger, textTransform: "uppercase", letterSpacing: "0.05em", margin: "0 0 8px" }}>
+                    Approved, Never Issued ({indentFunnel.stuck.length})
+                  </p>
+                  {indentFunnel.stuck.map((s) => (
+                    <div key={s.id} onClick={() => setCurrentScreen("issuance")} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: `1px solid ${THEME.border}`, cursor: "pointer" }}>
+                      <span style={{ fontSize: 12.5, color: THEME.text }}>#{s.id} · {s.dept}</span>
+                      <span style={{ fontSize: 11.5, fontWeight: 600, color: s.age_hours >= 8 ? THEME.danger : THEME.warning }}>
+                        {s.age_hours}h waiting{s.last_event ? ` · last: ${s.last_event}` : ""}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
 
           {/* Panel E - Alerts & Actions */}
           <Card style={{ padding: "20px", display: "flex", flexDirection: "column" }}>
@@ -647,7 +722,7 @@ export default function Dashboard() {
             <div>
               <p style={{ fontSize: "12px", fontWeight: 600, color: THEME.muted, marginBottom: "8px", textTransform: "uppercase" }}>{priceTrend.name} Price Trend (Recent)</p>
               <div style={{ height: "60px", width: "100%" }}>
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="99%" height="100%" minWidth={1} minHeight={1}>
                   <LineChart data={priceTrend.data}>
                     <Line type="monotone" dataKey="val" stroke={THEME.primary} strokeWidth={3} dot={false} />
                   </LineChart>

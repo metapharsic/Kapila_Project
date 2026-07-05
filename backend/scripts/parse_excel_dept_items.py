@@ -2,8 +2,8 @@ import pandas as pd
 import json
 import os
 
-excel_path = r"C:\Users\Dell\Downloads\INDENT SHEET - NOV 25.xlsx"
-output_path = r"C:\Kapila_Project\backend\db\department_items.json"
+excel_path = r"C:\Users\Dell\Downloads\INDENT SHEET - NOV 25 (1).xlsx"
+output_path = r"C:\Project\Kapila_Project-main\Kapila_Project-main\backend\db\department_items.json"
 
 sheet_to_dept = {
     "TIFFINS ": "TIFFINS",

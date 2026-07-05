@@ -55,6 +55,12 @@ kapila/
 ## Known Bugs
 - `handleScan` in IssuanceScreen (line 292) is missing `x-api-key` header → 401
 
+## Store Manager Rule
+Never block store-manager speed with extra confirmations/permissions. Instead, log every
+mutation to `audit_logs` (via `services/auditService.js`) and alert Admin role on large
+adjustments (`stockController.js:alertAdminIfLarge`). See
+`docs/architecture/project-design.md` §14 for full flow + backlog.
+
 ## Commands
 ```bash
 # Frontend
@@ -72,7 +78,7 @@ cd backend && npm run dev
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **Kapila_Project-main** (1673 symbols, 3891 relationships, 133 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **Kapila_Project-main** (2067 symbols, 4674 relationships, 164 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
 

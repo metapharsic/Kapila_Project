@@ -26,7 +26,12 @@ async function list(req, res, next) {
       }
     };
     const [{ count }] = await db("audit_logs").modify(filter).count("id as count");
-    const rows = await db("audit_logs").modify(filter).orderBy("created_at", "desc").offset(offset).limit(limit);
+    const rows = await db("audit_logs").modify(filter)
+      .orderBy([
+        { column: "created_at", order: "desc" },
+        { column: "id", order: "desc" }
+      ])
+      .offset(offset).limit(limit);
     res.json({ success: true, data: rows, total: parseInt(count), page, limit });
   } catch (err) { next(err); }
 }

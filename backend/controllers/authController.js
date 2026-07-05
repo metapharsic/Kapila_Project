@@ -36,6 +36,34 @@ async function login(req, res, next) {
     res.cookie(REFRESH_COOKIE, refresh.token, cookieOptions());
     await auditLog({ ...req, user }, { action: "auth.login", resource: "auth" });
     res.json({ success: true, data: { accessToken, user: publicUser(user) } });
+
+    // #18 login anomaly guard — flag a login at an hour this user has never
+    // logged in at before (needs >=5 prior logins for a stable pattern).
+    // Non-blocking, fires after the response so it never slows auth.
+    (async () => {
+      try {
+        const hour = new Date().getHours();
+        const priors = await db("audit_logs")
+          .where({ actor_user_id: userRow.id, action: "auth.login" })
+          .select(db.raw("EXTRACT(HOUR FROM created_at)::int AS h"));
+        if (priors.length >= 5) {
+          const seenHours = new Set(priors.map((p) => p.h));
+          if (!seenHours.has(hour)) {
+            const { publish } = require("../services/kafkaProducer");
+            const { sendNotification } = require("./notificationController");
+            publish("stock-events", { type: "auth.login_anomaly", user_id: userRow.id, email: userRow.email, hour });
+            await sendNotification({
+              recipient_role_id: 1,
+              title: `Unusual login hour — ${userRow.email}`,
+              message: `Login at ${hour}:00, an hour this user has never logged in at before (${priors.length} prior logins).`,
+              type: "login_anomaly",
+              severity: "warning",
+              metadata: { user_id: userRow.id, hour },
+            });
+          }
+        }
+      } catch (e) { console.error("[Auth] login anomaly check failed (non-blocking):", e.message); }
+    })();
   } catch (err) { next(err); }
 }
 

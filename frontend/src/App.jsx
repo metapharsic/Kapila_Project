@@ -29,18 +29,21 @@ import AuditLogsScreen from "./screens/AuditLogs";
 import LoginScreen from "./screens/Login";
 import ProductionPlannerScreen from "./screens/ProductionPlanner";
 import AuditScreen from "./screens/audit/AuditScreen";
+import ApprovalsScreen from "./screens/Approvals";
 
 
 import StoreManagerHome from "./screens/StoreManagerHome";
-import StoreManagerAvailableStock from "./screens/StoreManagerAvailableStock";
 import StoreManagerStockPurchase from "./screens/StoreManagerStockPurchase";
 import ChefHome from "./screens/ChefHome";
+import PowerBiDashboard from "./screens/Reports/PowerBiDashboard";
+import NotificationPanel from "./components/NotificationPanel";
 
 const NAV_CATEGORIES = [
   {
     title: "General",
     items: [
       { id: "dashboard",    label: "Dashboard",       permission: "dashboard.view", icon: <LayoutDashboard size={16} /> },
+      { id: "reports",      label: "BI Reports",      permission: "dashboard.view", icon: <BarChart3 size={16} /> },
     ]
   },
   {
@@ -54,15 +57,24 @@ const NAV_CATEGORIES = [
     title: "Procurement",
     items: [
       { id: "pos",          label: "Purchase Orders", permission: "purchase_orders.view", icon: <Receipt size={16} /> },
+      { id: "grn",          label: "Goods Receipt",   permission: "grn.view", icon: <Inbox size={16} /> },
       { id: "reorder",      label: "Reorder Points",  permission: "reorder_points.view", icon: <Bell size={16} /> },
+      { id: "approvals",    label: "Approval Queue",  permission: "purchase_orders.approve", icon: <ClipboardCheck size={16} /> },
+    ]
+  },
+  {
+    title: "Store Operations",
+    items: [
+      { id: "indent",       label: "Indent Requests", permission: "indents.view",     icon: <ClipboardList size={16} /> },
+      { id: "issuance",     label: "Store Issuance",  permission: "issuances.create", icon: <Send size={16} /> },
+      { id: "reconcile",    label: "Reconciliation",  permission: "reconciliation.view", icon: <Scale size={16} /> },
+      { id: "transfers",    label: "Stock Transfers", permission: "transfers.view",   icon: <ArrowLeftRight size={16} /> },
     ]
   },
   {
     title: "Kitchen & Depts",
     items: [
       { id: "production_planner", label: "Production Planner", permission: "recipes.view", icon: <CalendarCheck size={16} /> },
-      { id: "indent",       label: "Indent Material", permission: "indents.view", icon: <ClipboardList size={16} /> },
-      { id: "issuance",     label: "Store Issuance",  permission: "issuances.view", icon: <Send size={16} /> },
       { id: "production",   label: "Daily Production & Waste", permission: ["production.view", "leftovers.view", "waste_analytics.view"], icon: <ChefHat size={16} /> },
       { id: "chef_stats",    label: "Chef Statistics",  permission: "chef_stats.view", icon: <BarChart3 size={16} /> },
     ]
@@ -78,22 +90,39 @@ const NAV_CATEGORIES = [
   }
 ];
 
-const SCREEN_PERMISSIONS = Object.fromEntries(
-  NAV_CATEGORIES.flatMap((cat) => cat.items.map((item) => [item.id, item.permission]))
-);
+const STORE_MANAGER_NAV_CATEGORIES = [
+  {
+    title: "Store",
+    items: [
+      { id: "store_manager_home",            label: "Home",             permission: "stock.view",        icon: <LayoutDashboard size={16} /> },
+      { id: "store_manager_available_stock", label: "Available Stock",  permission: "stock.view",        icon: <Package size={16} /> },
+      { id: "store_manager_stock_purchase",  label: "Purchase Order",   permission: "stock.create",      icon: <Receipt size={16} /> },
+      { id: "store_manager_store_issuance",  label: "Store Issuance",   permission: "issuances.create",  icon: <Send size={16} /> },
+      { id: "store_manager_indent",          label: "Indent Request",   permission: "indents.view",      icon: <ClipboardList size={16} /> },
+    ]
+  }
+];
+
+const SCREEN_PERMISSIONS = Object.fromEntries([
+  ...NAV_CATEGORIES.flatMap((cat) => cat.items.map((item) => [item.id, item.permission])),
+  ...STORE_MANAGER_NAV_CATEGORIES.flatMap((cat) => cat.items.map((item) => [item.id, item.permission])),
+]);
 
 const SIDEBAR_WIDTH = 230;
 
 function Inner() {
-  const { currentScreen: screen, setCurrentScreen: setScreen, refreshStockNames, stocks = [] } = useAppContext();
+  const { currentScreen: screen, setCurrentScreen: setScreen, refreshStockNames, refreshReorderAlerts, reorderAlerts = [] } = useAppContext();
   const { user, roles, loading, isAuthenticated, hasPermission, hasAnyPermission, logout } = useAuth();
+
+  const screenHasPermission = (screenId) => {
+    const perm = SCREEN_PERMISSIONS[screenId];
+    if (!perm) return false;
+    return Array.isArray(perm) ? hasAnyPermission(perm) : hasPermission(perm);
+  };
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  const lowStockCount = stocks.filter(item => {
-    const pct = item.qty > 0 ? (item.remaining / item.qty) * 100 : 0;
-    return item.min_alert_qty !== null ? item.remaining <= item.min_alert_qty : pct < 25;
-  }).length;
+  const lowStockCount = reorderAlerts.length;
 
   const itemHasPermission = (item) => {
     if (Array.isArray(item.permission)) {
@@ -102,35 +131,38 @@ function Inner() {
     return hasPermission(item.permission);
   };
 
-  const visibleNavCategories = NAV_CATEGORIES
+  const isStoreManager = roles.some((role) => role.key === "store_manager");
+  const isChef         = roles.some((role) => role.key === "chef");
+
+  const activeNavSource = isStoreManager ? STORE_MANAGER_NAV_CATEGORIES : NAV_CATEGORIES;
+  const visibleNavCategories = activeNavSource
     .map((cat) => ({ ...cat, items: cat.items.filter(itemHasPermission) }))
     .filter((cat) => cat.items.length > 0);
   const visibleNavItems = visibleNavCategories.flatMap((cat) => cat.items);
 
   useEffect(() => {
-    if (isAuthenticated) refreshStockNames();
-  }, [isAuthenticated, refreshStockNames]);
+    if (isAuthenticated) {
+      refreshStockNames();
+      refreshReorderAlerts();
+    }
+  }, [isAuthenticated, refreshStockNames, refreshReorderAlerts]);
 
   useEffect(() => {
     if (!loading && isAuthenticated) {
-      const isStoreManager = roles.some((role) => role.key === "store_manager");
-      const isChef = roles.some((role) => role.key === "chef");
-      
-      if (isStoreManager) {
-        if (!screen.startsWith("store_manager_")) {
-          setScreen("store_manager_home");
-        }
-      } else if (isChef) {
-        if (!hasPermission(SCREEN_PERMISSIONS[screen])) {
+      if (isChef) {
+        if (!screenHasPermission(screen)) {
           setScreen("chef_home");
         }
-      } else {
-        if (visibleNavItems.length && !hasPermission(SCREEN_PERMISSIONS[screen])) {
+      } else if (isStoreManager) {
+        // SM must always be on a store_manager_ screen the role can actually access
+        if ((!screen.startsWith("store_manager_") || !screenHasPermission(screen)) && visibleNavItems.length) {
           setScreen(visibleNavItems[0].id);
         }
+      } else if (visibleNavItems.length && !screenHasPermission(screen)) {
+        setScreen(visibleNavItems[0].id);
       }
     }
-  }, [loading, isAuthenticated, visibleNavItems, screen, hasPermission, setScreen, roles]);
+  }, [loading, isAuthenticated, isStoreManager, isChef, visibleNavItems, screen, hasPermission, hasAnyPermission, setScreen, roles]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -144,6 +176,7 @@ function Inner() {
 
   const screens = {
     dashboard:  <ProtectedScreen permission="dashboard.view"><Dashboard /></ProtectedScreen>,
+    reports:    <ProtectedScreen permission="dashboard.view"><PowerBiDashboard /></ProtectedScreen>,
     stock:      <ProtectedScreen permission="stock.view"><StockScreen /></ProtectedScreen>,
     suppliers:  <ProtectedScreen permission="suppliers.view"><SuppliersScreen /></ProtectedScreen>,
     departments: <ProtectedScreen permission="departments.view"><DepartmentsScreen /></ProtectedScreen>,
@@ -152,8 +185,10 @@ function Inner() {
     reorder:    <ProtectedScreen permission="reorder_points.view"><ReorderPointsScreen /></ProtectedScreen>,
     reconcile:  <ProtectedScreen permission="reconciliation.view"><ReconciliationScreen /></ProtectedScreen>,
     transfers:  <ProtectedScreen permission="transfers.view"><TransfersScreen /></ProtectedScreen>,
+    approvals:  <ProtectedScreen permission="purchase_orders.approve"><ApprovalsScreen /></ProtectedScreen>,
     indent:     <ProtectedScreen permission="indents.view"><IndentScreen /></ProtectedScreen>,
-    issuance:   <ProtectedScreen permission="issuances.view"><IssuanceScreen /></ProtectedScreen>,
+    issuance:   <ProtectedScreen permission="issuances.create"><IssuanceScreen /></ProtectedScreen>,
+
     production: (
       <ProtectedScreen permission={["production.view", "leftovers.view", "waste_analytics.view"]}>
         <ProductionScreen />
@@ -166,9 +201,10 @@ function Inner() {
     audit: <ProtectedScreen permission="audit.view"><AuditScreen /></ProtectedScreen>,
     
     store_manager_home: <ProtectedScreen permission="stock.view"><StoreManagerHome /></ProtectedScreen>,
-    store_manager_available_stock: <ProtectedScreen permission="stock.view"><StoreManagerAvailableStock /></ProtectedScreen>,
+    store_manager_available_stock: <ProtectedScreen permission="stock.view"><StockScreen /></ProtectedScreen>,
     store_manager_stock_purchase: <ProtectedScreen permission="stock.create"><StoreManagerStockPurchase /></ProtectedScreen>,
     store_manager_store_issuance: <ProtectedScreen permission="issuances.create"><IssuanceScreen /></ProtectedScreen>,
+    store_manager_indent: <ProtectedScreen permission="indents.view"><IndentScreen /></ProtectedScreen>,
     
     chef_home: <ProtectedScreen permission="production.view"><ChefHome /></ProtectedScreen>,
   };
@@ -203,10 +239,7 @@ function Inner() {
     return <LoginScreen />;
   }
 
-  const isStoreManagerRoute = screen.startsWith("store_manager_");
-  const isStoreManager = roles.some((role) => role.key === "store_manager");
-  const isChef = roles.some((role) => role.key === "chef");
-  const showSidebar = !((isStoreManager && isStoreManagerRoute) || isChef);
+  const showSidebar = !isChef;
 
   return (
     <>
@@ -397,6 +430,7 @@ function Inner() {
                 </span>
               </div>
               <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 16 }}>
+                <NotificationPanel user={user} />
                 <button onClick={logout} title="Logout" aria-label="Logout" style={{ width: 32, height: 32, borderRadius: "50%", background: COLORS.surface, border: `1px solid ${COLORS.border}`, display: "grid", placeItems: "center", cursor: "pointer" }}>
                   <LogOut size={15} color={COLORS.muted} />
                 </button>
@@ -416,7 +450,7 @@ function Inner() {
           <main style={{
             flex: 1,
             overflowY: "auto",
-            padding: isStoreManagerRoute ? 0 : (isMobile ? "12px 16px" : "20px 24px"),
+            padding: isMobile ? "12px 16px" : "20px 24px",
             backgroundColor: COLORS.bg
           }}>
             {screens[screen]}

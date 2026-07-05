@@ -50,7 +50,7 @@ export default function ProductionScreen() {
   }
 
   // Production Form & List state (originally from ProductionScreen)
-  const [form, setForm] = useState({ dept: DEPARTMENTS[0], date: today(), plates: "", notes: "" });
+  const [form, setForm] = useState({ dept: DEPARTMENTS[0], date: today(), item_name: "", plates: "", notes: "" });
   const [msg, setMsg]   = useState("");
   const [deptFilter, setDeptFilter] = useState("");
   const { items, total, page, loading, error, fetch } = usePaginatedApi(api.production.list);
@@ -61,10 +61,10 @@ export default function ProductionScreen() {
   useEffect(() => { load(); }, []);
 
   const submit = async () => {
-    if (!form.plates) return;
+    if (!form.item_name || form.plates === "" || form.plates === null || form.plates === undefined) return;
     try {
       await api.production.create({ ...form, plates: parseInt(form.plates) });
-      setForm({ dept: DEPARTMENTS[0], date: today(), plates: "", notes: "" });
+      setForm({ dept: DEPARTMENTS[0], date: today(), item_name: "", plates: "", notes: "" });
       setMsg("Production logged ✓");
       setTimeout(() => setMsg(""), 2000);
       load({ page: 1 });
@@ -112,6 +112,7 @@ export default function ProductionScreen() {
                 {DEPARTMENTS.map((d) => <option key={d}>{d}</option>)}
               </Select>
               <Input label="Date" type="date" value={form.date} onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))} />
+              <Input label="Dish / Item Name" value={form.item_name} onChange={(e) => setForm((f) => ({ ...f, item_name: e.target.value }))} placeholder="e.g. Idli, Chicken Curry" />
               <Input label="Plates / portions prepared" type="number" value={form.plates} onChange={(e) => setForm((f) => ({ ...f, plates: e.target.value }))} placeholder="0" />
               <div style={{ marginBottom: 12 }}>
                 <label style={{ fontSize: 11, color: COLORS.muted, letterSpacing: "0.06em", textTransform: "uppercase", display: "block", marginBottom: 5 }}>Notes</label>
@@ -124,7 +125,7 @@ export default function ProductionScreen() {
 
             <Card style={{ padding: 0, overflow: "hidden" }}>
               <div style={{ padding: "14px 20px", borderBottom: `1px solid ${COLORS.border}`, display: "flex", gap: 10, alignItems: "center" }}>
-                <SearchBar onSearch={(q) => load({ page: 1, q })} placeholder="Search notes…" />
+                <SearchBar onSearch={(q) => load({ page: 1, q })} placeholder="Search notes or items…" />
                 <select value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); load({ page: 1, dept: e.target.value }); }}
                   style={{ width: 150, padding: "7px 10px", fontSize: 12 }}>
                   <option value="">All depts</option>
@@ -145,8 +146,11 @@ export default function ProductionScreen() {
                       <div key={p.id} style={{ padding: "14px 20px", borderBottom: `1px solid ${COLORS.border}22` }}>
                         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
                           <div>
-                            <span style={{ fontWeight: 600, color: COLORS.accent }}>{p.dept}</span>
-                            <span style={{ color: COLORS.muted, fontSize: 12, marginLeft: 10 }}>{p.date}</span>
+                            <span style={{ fontWeight: 600, color: COLORS.text, display: "block", fontSize: 15 }}>{p.item_name}</span>
+                            <span style={{ fontWeight: 600, color: COLORS.accent, fontSize: 12 }}>{p.dept}</span>
+                            <span style={{ color: COLORS.muted, fontSize: 12, marginLeft: 10 }}>
+                              &nbsp;{new Date(p.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                            </span>
                           </div>
                           <span style={{ fontFamily: "'DM Serif Display'", fontSize: 20, color: COLORS.teal }}>{p.plates} plates</span>
                         </div>

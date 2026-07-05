@@ -5,6 +5,8 @@ async function seed() {
 
   try {
     // 1. Clean up existing data (respecting foreign keys)
+    await db("notifications").del();
+    await db("approval_requests").del();
     await db("stock_adjustments").del();
     await db("leftovers").del();
     await db("production").del();
@@ -245,6 +247,260 @@ async function seed() {
       console.log("⚖️ Audit adjustments entered.");
     }
 
+    // 11. Seed Approval Requests & Notifications (Perfect Test Cases)
+    console.log("✍️ Seeding dummy approvals and notifications...");
+
+    // Query roles and create/get users for associations
+    let storeManagerRole = await db("roles").where("key", "store_manager").first();
+    if (!storeManagerRole) {
+      const [inserted] = await db("roles").insert({
+        key: "store_manager",
+        name: "Store Manager",
+        description: "Store inventory manager access",
+        is_system: true
+      }).returning("*");
+      storeManagerRole = inserted;
+    }
+
+    const adminRole = await db("roles").where("key", "admin").first();
+    const chefRole = await db("roles").where("key", "chef").first();
+
+    const bcrypt = require("bcryptjs");
+    const passwordHash = await bcrypt.hash("ChangeMe123!", 12);
+
+    let adminUser = await db("users")
+      .where({ email: "admin@kapila.local" })
+      .orWhere({ employee_code: "KPL-ADMIN" })
+      .first();
+    if (!adminUser) {
+      const [inserted] = await db("users").insert({
+        employee_code: "KPL-ADMIN",
+        name: "Kapila Admin",
+        email: "admin@kapila.local",
+        password_hash: passwordHash,
+        is_active: true,
+        must_change_password: false
+      }).returning("*");
+      adminUser = inserted;
+    }
+
+    let storeUser = await db("users")
+      .where({ email: "store@kapila.local" })
+      .orWhere({ email: "store@kapila.com" })
+      .orWhere({ employee_code: "KPL-STORE" })
+      .first();
+    if (!storeUser) {
+      const [inserted] = await db("users").insert({
+        employee_code: "KPL-STORE",
+        name: "Store Keeper",
+        email: "store@kapila.com",
+        password_hash: passwordHash,
+        is_active: true,
+        must_change_password: false
+      }).returning("*");
+      storeUser = inserted;
+    }
+    
+    // Ensure storeUser has the store_manager role
+    const hasStoreRole = await db("user_roles").where({ user_id: storeUser.id, role_id: storeManagerRole.id }).first();
+    if (!hasStoreRole) {
+      await db("user_roles").insert({
+        user_id: storeUser.id,
+        role_id: storeManagerRole.id
+      });
+    }
+
+    let chefUser = await db("users")
+      .where({ email: "Chef@kapila.com" })
+      .orWhere({ email: "chef@kapila.local" })
+      .orWhere({ employee_code: "KPL-CHEF" })
+      .first();
+    if (!chefUser) {
+      const [inserted] = await db("users").insert({
+        employee_code: "KPL-CHEF",
+        name: "Main Chef",
+        email: "Chef@kapila.com",
+        password_hash: passwordHash,
+        is_active: true,
+        must_change_password: false
+      }).returning("*");
+      chefUser = inserted;
+    }
+
+    if (chefRole) {
+      const hasChefRole = await db("user_roles").where({ user_id: chefUser.id, role_id: chefRole.id }).first();
+      if (!hasChefRole) {
+        await db("user_roles").insert({
+          user_id: chefUser.id,
+          role_id: chefRole.id
+        });
+      }
+    }
+
+    // A. Pending PO above threshold (₹35,000) -> Requires Admin
+    const [poPendingAdmin] = await db("purchase_orders").insert({
+      po_number: "PO-20260607-0004",
+      supplier_id: sup1.id,
+      date: d(0),
+      status: "Pending",
+      total_amount: 35000.00,
+      notes: "Bulk premium ingredients restocking, requires admin signature"
+    }).returning("*");
+
+    await db("purchase_order_items").insert([
+      { po_id: poPendingAdmin.id, item_code: "KPL-101", name: "Premium Basmati Rice", qty: 200, unit: "kg", unit_price: 100, total_price: 20000.00 },
+      { po_id: poPendingAdmin.id, item_code: "KPL-102", name: "Refined Sunflower Oil", qty: 125, unit: "L", unit_price: 120, total_price: 15000.00 }
+    ]);
+
+    const [arPendingAdmin] = await db("approval_requests").insert({
+      module: "purchase_orders",
+      resource_id: poPendingAdmin.id,
+      status: "pending",
+      current_sequence: 1,
+      created_by: storeUser.id
+    }).returning("*");
+
+    await db("notifications").insert({
+      recipient_role_id: adminRole ? adminRole.id : null,
+      title: "New Approval Required",
+      message: `A new purchase_orders request (ID: ${poPendingAdmin.id}) awaits your approval.`,
+      type: "approval_pending",
+      severity: "info",
+      metadata: { module: "purchase_orders", resource_id: poPendingAdmin.id, request_id: arPendingAdmin.id }
+    });
+
+    // B. Pending PO below threshold (₹15,000) -> Requires Store Manager
+    const [poPendingMgr] = await db("purchase_orders").insert({
+      po_number: "PO-20260607-0005",
+      supplier_id: sup2.id,
+      date: d(0),
+      status: "Pending",
+      total_amount: 15000.00,
+      notes: "Urgent dairy ingredients replenishment"
+    }).returning("*");
+
+    await db("purchase_order_items").insert([
+      { po_id: poPendingMgr.id, item_code: "KPL-103", name: "Butter (500g)", qty: 50, unit: "pcs", unit_price: 240, total_price: 12000.00 },
+      { po_id: poPendingMgr.id, item_code: "KPL-104", name: "Ghee", qty: 5, unit: "L", unit_price: 600, total_price: 3000.00 }
+    ]);
+
+    const [arPendingMgr] = await db("approval_requests").insert({
+      module: "purchase_orders",
+      resource_id: poPendingMgr.id,
+      status: "pending",
+      current_sequence: 1,
+      created_by: storeUser.id
+    }).returning("*");
+
+    await db("notifications").insert({
+      recipient_role_id: storeManagerRole.id,
+      title: "New Approval Required",
+      message: `A new purchase_orders request (ID: ${poPendingMgr.id}) awaits your approval.`,
+      type: "approval_pending",
+      severity: "info",
+      metadata: { module: "purchase_orders", resource_id: poPendingMgr.id, request_id: arPendingMgr.id }
+    });
+
+    // C. Pending Indent -> Requires Store Manager
+    const [arIndentPending] = await db("approval_requests").insert({
+      module: "indents",
+      resource_id: ind1.id,
+      status: "pending",
+      current_sequence: 1,
+      created_by: chefUser.id
+    }).returning("*");
+
+    await db("notifications").insert({
+      recipient_role_id: storeManagerRole.id,
+      title: "New Approval Required",
+      message: `A new indents request (ID: ${ind1.id}) awaits your approval.`,
+      type: "approval_pending",
+      severity: "info",
+      metadata: { module: "indents", resource_id: ind1.id, request_id: arIndentPending.id }
+    });
+
+    // D. Approved PO -> Already sent/received history
+    const [arApprovedPO] = await db("approval_requests").insert({
+      module: "purchase_orders",
+      resource_id: po2.id,
+      status: "approved",
+      current_sequence: 1,
+      created_by: storeUser.id,
+      approved_by: adminUser.id,
+      notes: "Approved immediately: essential restocking"
+    }).returning("*");
+
+    await db("notifications").insert({
+      recipient_user_id: storeUser.id,
+      title: "Request Approved",
+      message: `Your purchase_orders request (ID: ${po2.id}) has been fully approved.`,
+      type: "approval_action",
+      severity: "success",
+      metadata: { module: "purchase_orders", resource_id: po2.id }
+    });
+
+    // E. Rejected PO -> Exceeds budget limits
+    const [poRejected] = await db("purchase_orders").insert({
+      po_number: "PO-20260607-0006",
+      supplier_id: sup3.id,
+      date: d(2),
+      status: "Rejected",
+      total_amount: 45000.00,
+      notes: "Excess premium Basmati rice stock"
+    }).returning("*");
+
+    await db("purchase_order_items").insert([
+      { po_id: poRejected.id, item_code: "KPL-101", name: "Premium Basmati Rice", qty: 500, unit: "kg", unit_price: 90, total_price: 45000.00 }
+    ]);
+
+    const [arRejectedPO] = await db("approval_requests").insert({
+      module: "purchase_orders",
+      resource_id: poRejected.id,
+      status: "rejected",
+      current_sequence: 1,
+      created_by: storeUser.id,
+      rejected_by: adminUser.id,
+      notes: "Rejected: Basmati rice stock levels are already high. Check current stock."
+    }).returning("*");
+
+    await db("notifications").insert({
+      recipient_user_id: storeUser.id,
+      title: "Request Rejected",
+      message: `Your purchase_orders request (ID: ${poRejected.id}) has been rejected. Reason: Rejected: Basmati rice stock levels are already high. Check current stock.`,
+      type: "approval_action",
+      severity: "critical",
+      metadata: { module: "purchase_orders", resource_id: poRejected.id }
+    });
+
+    // F. System Alerts (Low Stock, Expiry, Anomaly)
+    await db("notifications").insert([
+      {
+        recipient_role_id: storeManagerRole.id,
+        title: "Low Stock Alert: Refined Sunflower Oil",
+        message: "Refined Sunflower Oil is below the reorder point of 30 L. Current stock: 24 L.",
+        type: "low_stock",
+        severity: "warning",
+        metadata: { item_code: "KPL-102" }
+      },
+      {
+        recipient_role_id: storeManagerRole.id,
+        title: "Stock Expiry Warning: Butter",
+        message: "Butter (500g) (Batch BAT-BUT-01) is expiring in 2 days.",
+        type: "expiry",
+        severity: "critical",
+        metadata: { item_code: "KPL-103" }
+      },
+      {
+        recipient_role_id: adminRole ? adminRole.id : null,
+        title: "Consumption Anomaly Detected",
+        message: "Premium Basmati Rice consumption in NORTH INDIAN department is 35% higher than average.",
+        type: "anomaly",
+        severity: "warning",
+        metadata: { dept: "NORTH INDIAN", item_code: "KPL-101" }
+      }
+    ]);
+
+    console.log("✅ Seeded dummy approvals and notifications successfully.");
     console.log("🎉 Database Successfully Seeded with Dummy Data! 🎉");
   } catch (err) {
     console.error("❌ Seeding failed:", err.message);

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useAppContext } from '../context/AppContext';
+import * as api from '../api';
 
 const MODULE_CARDS = [
   {
@@ -33,6 +34,32 @@ export default function ChefHome() {
   const { user, logout } = useAuth();
   const { setCurrentScreen } = useAppContext();
   const [hoveredCard, setHoveredCard] = useState(null);
+
+  const [stats, setStats] = useState(null);
+
+  useEffect(() => {
+    // Only fetch for the current month
+    const d = new Date();
+    const firstDay = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+    const today = d.toISOString().slice(0, 10);
+
+    api.chefStats.overview({ date_from: firstDay, date_to: today })
+      .then(res => {
+        if (res.success && res.data.length > 0) {
+          // Aggregate stats across all departments the chef has access to
+          const totalPlates = res.data.reduce((sum, d) => sum + d.total_plates, 0);
+          const totalCost = res.data.reduce((sum, d) => sum + d.estimated_cost, 0);
+          const totalAnomalies = res.data.reduce((sum, d) => sum + d.total_anomalies, 0);
+          const costPerPlate = totalPlates > 0 ? (totalCost / totalPlates).toFixed(2) : '0.00';
+          setStats({
+            plates: totalPlates,
+            costPerPlate,
+            anomalies: totalAnomalies
+          });
+        }
+      })
+      .catch(console.error);
+  }, []);
 
   const greeting = () => {
     const hour = new Date().getHours();
@@ -98,7 +125,7 @@ export default function ChefHome() {
       }}>
 
         {/* Greeting */}
-        <div style={{ textAlign: 'center', marginBottom: '56px' }}>
+        <div style={{ textAlign: 'center', marginBottom: stats ? '40px' : '56px' }}>
           <h1 style={{
             fontSize: '28px',
             fontWeight: 700,
@@ -117,6 +144,38 @@ export default function ChefHome() {
             Chef · Hotel Kapila — What would you like to do today?
           </p>
         </div>
+
+        {/* Quick Stats Widget */}
+        {stats && (
+          <div style={{
+            width: '100%',
+            maxWidth: '900px',
+            background: 'white',
+            border: '1px solid #E2E8F0',
+            borderRadius: '16px',
+            padding: '24px 32px',
+            marginBottom: '40px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+            flexWrap: 'wrap',
+            gap: '24px'
+          }}>
+            <div>
+              <p style={{ margin: '0 0 4px', fontSize: '13px', color: '#64748B', textTransform: 'uppercase', fontWeight: 600, letterSpacing: '0.05em' }}>This Month's Plates</p>
+              <div style={{ fontSize: '28px', fontWeight: 700, color: '#0F172A' }}>{stats.plates}</div>
+            </div>
+            <div>
+              <p style={{ margin: '0 0 4px', fontSize: '13px', color: '#64748B', textTransform: 'uppercase', fontWeight: 600, letterSpacing: '0.05em' }}>Cost Per Plate</p>
+              <div style={{ fontSize: '28px', fontWeight: 700, color: '#0F172A' }}>₹{stats.costPerPlate}</div>
+            </div>
+            <div>
+              <p style={{ margin: '0 0 4px', fontSize: '13px', color: '#64748B', textTransform: 'uppercase', fontWeight: 600, letterSpacing: '0.05em' }}>Anomalies</p>
+              <div style={{ fontSize: '28px', fontWeight: 700, color: stats.anomalies > 0 ? '#EF4444' : '#10B981' }}>{stats.anomalies}</div>
+            </div>
+          </div>
+        )}
 
         {/* Module Cards */}
         <div className="resp-grid-3" style={{

@@ -1,17 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import * as api from "../../api";
+import { usePaginatedApi } from "../../hooks/useApi";
 import Section from "../../components/Section";
 import Card from "../../components/Card";
+import Pagination from "../../components/Pagination";
 import { COLORS } from "../../styles/colors";
 
+const LIMIT = 50;
+
 export default function AuditLogsScreen() {
-  const [rows, setRows] = useState([]);
-  const [error, setError] = useState("");
+  const { items: rows, total, page, loading, error, fetch } = usePaginatedApi(api.auditLogs.list);
 
   useEffect(() => {
-    api.auditLogs.list({ limit: 100 })
-      .then((res) => setRows(res.data || []))
-      .catch((err) => setError(err.message));
+    fetch({ limit: LIMIT });
   }, []);
 
   return (
@@ -38,6 +39,7 @@ export default function AuditLogsScreen() {
             ))}
           </tbody>
         </table>
+        <Pagination page={page} total={total} limit={LIMIT} onPage={(p) => fetch({ limit: LIMIT, page: p })} />
       </Card>
     </Section>
   );

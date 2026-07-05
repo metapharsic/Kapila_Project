@@ -1,103 +1,180 @@
-# Kapila Project — Cursor Rules & Code Guidelines
+# Kapila Inventory System — Codex Instructions
 
-Welcome to the **Kapila Project** (Hotel Inventory & Store Management System). Use these rules to maintain high quality, consistent style, and correct architecture.
+## Project Identity
+- **Project:** Hotel Kapila Inventory Management System
+- **Stack:** React (Vite), Node.js/Express backend (planned), SQLite or PostgreSQL
+- **Current state:** Single-file MVP (`kapila_inventory.jsx`) — expanding into full modular architecture
+- **Style:** Dark theme UI, DM Serif Display + DM Sans fonts, gold accent `#e8a838`
 
----
+## Architecture (Target)
+```
+kapila/
+├── frontend/          # React + Vite app
+│   ├── src/
+│   │   ├── components/    # Reusable UI (Btn, Card, Table, Input…)
+│   │   ├── screens/       # One folder per module
+│   │   ├── hooks/         # useStorage, useApi, useAuth…
+│   │   ├── context/       # AppContext, AuthContext
+│   │   ├── api/           # API client functions
+│   │   └── styles/        # COLORS, CSS constants
+│   └── public/
+├── backend/           # Express API server
+│   ├── routes/        # One file per domain
+│   ├── controllers/
+│   ├── models/        # DB models / queries
+│   ├── middleware/    # auth, validation, error handling
+│   └── db/            # migrations, seeds
+├── docs/              # All .md documentation
+└── AGENTS.md          # ← you are here
+```
 
-## 1. Project Identity & Naming Conventions
-- **Database Names**: The primary database is `kapila`. The fallback database is `tapila`. All user-facing UI, text, logs, and comments must exclusively use **"Kapila"** (never "Tapila").
-- **Local Storage**: All `localStorage` keys must be namespaced using `kapila_*` (e.g., `kapila_auth_token`).
-- **Departments**: Fixed list of valid departments: `South Indian | North Indian | Continental | Juices | Bakery | Chinese`.
+## Modules
+1. **Stock** — Incoming purchases from suppliers
+   - *Voice Capturing & OCR*: Multi-language speech recognition (Telugu `te-IN`, Hindi `hi-IN`, English `en-IN`, Tamil, Kannada, etc.) & receipt scans (Codex 3.5 Sonnet).
+   - *Alerts & POs*: WhatsApp PO generation (`https://wa.me/?text=...`) and clipboard copying for low stock items.
+   - *Supplier Comparisons*: Auto-ranking active supplier rates under item input to recommend the cheapest.
+   - *Expiry tracking*: Spoilage warning widget displaying items expiring in under 3 days.
+2. **Indent** — Department nightly material requests
+   - *Recipe Planner & Auto-Indent*: Scaled recipe-based portion calculator and historical weekday average trend recommendation engine.
+3. **Issuance** — Storekeeper issues goods, AI scan of paper forms
+4. **Production** — Plates/portions logged per department
+5. **Leftovers** — Unsold food carried forward
+6. **Dashboard** — Cross-module KPIs and alerts
 
-## 2. Tech Stack & Styling Guidelines
-- **Frontend**: React (Vite-based), vanilla CSS/CSS-in-JS.
-- **UI Colors & Theme**: The application uses a **Light Theme** aesthetic. Never use Tailwind or third-party styles unless explicitly requested. Always import and use the design system variables from `frontend/src/styles/colors.js`:
-  - `COLORS.brand`: Slate-600 (`#475569`) — primary actions, active nav
-  - `COLORS.bg`: Light Grey (`#F5F7FA`) — page backgrounds
-  - `COLORS.surface`: White (`#FFFFFF`) — card backgrounds
-  - `COLORS.success`: Emerald (`#10b981`) — positive states
-  - `COLORS.warning`: Amber (`#f59e0b`) — caution states
-  - `COLORS.danger`: Red (`#ef4444`) — errors, critical
-  - `COLORS.text`: Slate-800 (`#1e293b`) — main text
-  - `COLORS.muted`: Slate-500 (`#64748b`) — subdued text
-- **Typography**: Inter / DM Sans + DM Serif Display. All monetary/qty values are `float`, dates are formatted as `YYYY-MM-DD` strings.
-- **Backend**: Node.js, Express, Knex.js query builder, PostgreSQL.
+## Departments (fixed list)
+`TIFFINS | STAFF | SI-MEALS | NORTH INDIAN | CHAT & SOFTY | CHINESE & DOSA | MOCKTAILS & CONTINENTAL | RESTAURANT | ROOM SERVICE`
 
-## 3. Backend Architecture & Controller Conventions
-- **Routing**: Use `/api` prefixed routes. Define routes in `routes/` and delegate the logic and database queries to controllers under the `controllers/` folder.
-- **Error Handling**: Always forward errors to the global Express error handler by catching them and calling `next(err)`:
-  ```javascript
-  async function list(req, res, next) {
-    try {
-      res.json({ success: true, data });
-    } catch (err) {
-      next(err);
-    }
-  }
-  ```
-- **Pagination Middleware**: Paginated listing endpoints must leverage the pagination middleware. Always destruct query variables from `req.pagination` (containing `offset`, `limit`, `sort`, and `order` defaults).
-- **Standard API Responses**: Ensure API responses follow a uniform structure:
-  - Success: `{ success: true, data: [...] }` or `{ success: true, data, total, page, limit }` for paginated results.
-  - Failure: Handles error propagation automatically via middleware resulting in `{ success: false, error: "Error message" }`.
+## Coding Rules
+- Never add features beyond what the current task requires
+- No comments unless the WHY is non-obvious
+- No backwards-compat shims — just change the code
+- All monetary/qty values are `float`, dates are `YYYY-MM-DD` strings
+- `localStorage` keys are namespaced: `kapila_*`
+- API calls must include `x-api-key` header for Anthropic endpoints
+- Prefer editing existing files over creating new ones
 
-## 4. Database & Transactions
-- **Migrations**: Database schema updates must be written as Knex migrations under `backend/db/migrations/` and run on both `kapila` and `tapila` databases.
-- **Database Client**: Query the database by importing the DB connection pool instance and execute queries directly in the controllers:
-  ```javascript
-  const db = require("../db");
-  ```
-- **Transactions**: For operations involving multiple writes or state changes (e.g., creating an issuance and deducting stock), always wrap them in a Knex transaction block:
-  ```javascript
-  await db.transaction(async (trx) => {
-    // operations using trx
-  });
-  ```
+## Known Bugs
+- `handleScan` in IssuanceScreen (line 292) is missing `x-api-key` header → 401
 
-## 5. Input Validation & Business Rules
-- **Zod Schemas**: All incoming API requests must be validated using Zod schemas inside `backend/middleware/validate.js`.
-- **Units Validation**: Supported units are limited to `UNITS` enum: `["kg", "g", "L", "ml", "pcs", "dozen", "box", "plates", "portions"]`.
-- **Low Stock Threshold**: Low stock is defined as `remaining <= COALESCE(min_alert_qty, qty * 0.25)`.
-- **Expiry Rules**: Expiry status must show color-coded alerts:
-  - 🔴 **Expired** (current date > expiry_date)
-  - 🟡 **Expiring soon** (expiry_date within 3 days)
-  - 🟢 **Fresh** (expiry_date > 3 days out)
+## Store Manager Rule
+Never block store-manager speed with extra confirmations/permissions. Instead, log every
+mutation to `audit_logs` (via `services/auditService.js`) and alert Admin role on large
+adjustments (`stockController.js:alertAdminIfLarge`). See
+`docs/architecture/project-design.md` §14 for full flow + backlog.
 
-## 6. Frontend Component Guidelines
-- **Structural Wrappers**: Use `<Section title="..." sub="...">` wrapper for full screens and `<Card>` components for content layouts.
-- **Control Elements**: Use custom components like `<Btn>`, `<Input>`, `<Select>`, and `<Pagination>` from `frontend/src/components/` to preserve style consistency.
-- **Offline Prefilling**: Leverage loaded contextual data (like `stocks` context) for intelligent autocomplete suggestions to minimize repetitive network roundtrips.
-- **Code Rules**: No backwards-compat shims — just change the code. No comments unless the WHY is non-obvious. Prefer editing existing files over creating new ones.
+## Commands
+```bash
+# Frontend
+cd frontend && npm run dev
+cd frontend && npm run build
 
-## 7. AI & OCR Capabilities
-- **Provider**: We use **Anthropic (Claude 3.5 Sonnet)** for all AI tasks (OCR parsing, Voice Transcription, and structuring text).
-- **Service**: AI processing logic is centralized in `backend/services/localAI.js`. Never introduce Gemini APIs or other LLMs without explicit instruction.
+# Backend (when scaffolded)
+cd backend && npm run dev
+```
 
-## 8. Code Intelligence & GitNexus
-- **Mandatory Impact Analysis**: Before modifying any core function, class, or method, you MUST run impact analysis (e.g., `codegraph_impact`) to assess the blast radius. Do not guess what will break.
-- **Risk Assessment**: If GitNexus reports a HIGH or CRITICAL risk for an edit, you MUST warn the developer before proceeding.
-- **Refactoring**: Never use naive find-and-replace to rename symbols. Always use AST-aware tools or `codegraph` tools that understand the call graph.
-- **Pre-commit Checks**: Run `detect_changes()` to ensure your edits only affect the expected execution flows.
+## Agents
+- See `AGENT.md` for agent roles and responsibilities
+- See `docs/` for module-specific documentation
 
-## 9. Database Objects & Architecture
-- **Schema Reference**: Always refer to `docs/DATABASE_SCHEMA.md` and `backend/db/schema.sql` for the definitive structure of every table, index, trigger, and function.
-- **Strict Guidelines**: 
-  - **Tables**: Must be plural and defined in migrations. Include audit columns (`created_at`, `updated_at`, `created_by`, `updated_by`).
-  - **Indexes**: Must follow the naming pattern `idx_<table_name>_<column_name>`. Mandatory for foreign keys.
-  - **Functions/Triggers**: Name using `fn_<action>_<entity>` and `trg_<table_name>_<action>`. Use triggers sparingly, mainly for audit logs and `updated_at` timestamps.
-- **Syncing GitNexus**: Whenever you run a new migration to modify any database object, you MUST regenerate `backend/db/schema.sql` using `pg_dump` and commit it so that GitNexus and AI agents remain aware of the new schema.
+## Zero-Omission Enterprise Development Protocol
 
-## 10. Application Logic & Clean Code Standards
-- **Standard**: All business logic must conform to the strict Service-Oriented Architecture described in `docs/LOGIC_STANDARDS.md`.
-- **Backend (Node.js/Express)**:
-  - **Thin Controllers**: Controllers must NOT contain complex business logic or raw database queries. They exclusively handle HTTP parsing, Zod validation, and invoking services.
-  - **Fat Services**: All domain logic, rules (e.g., deducting stock, calculating expiry), and transactions reside strictly in the `backend/services/` layer.
-- **Frontend (React)**:
-  - Complex logic must be decoupled from UI components using Custom Hooks.
-  - Optimize renders with `useMemo` and `useCallback` where applicable.
-- **Typing & GitNexus Semantic Indexing**: Core functions and services MUST use JSDoc annotations to declare parameter and return types. This is essential for GitNexus to accurately index the codebase's logic connections.
+### NON-NEGOTIABLE PRINCIPLE
+Assume that every change affects multiple layers of the system.
+Never assume a module, entity, screen, API, workflow, or database object is isolated.
+The burden of proof is on the implementation to demonstrate completeness.
+No code may be generated until a completeness audit is performed.
 
-## 11. Testing & Verification
-- **Testing Standard**: All new UI components, backend routes, and database tables MUST have accompanying tests as per `docs/TESTING_STRATEGY.md`.
-- **Frontend**: Use Playwright (`frontend/tests/e2e/`) to test Sidebar navigation, Forms, and UI states.
-- **Backend & Database**: Use Jest/Supertest (`backend/tests/`) to verify API connectivity and ensure that data is correctly inserted/synced across relational tables and triggers.
-- **Test First**: Never merge a new business logic service without writing a test to verify its database mutations.
+### RULE 1: FULL CODEBASE DISCOVERY
+Before any implementation: Scan and inventory all modules, pages, routes, forms, components, layouts, APIs, services, repositories, database tables, views, stored procedures, triggers, queues, schedulers, events, notifications, reports, dashboards, integrations, permissions, feature flags, configuration files, environment variables, tests, and documentation. Create a dependency map. Do not proceed until the map is complete.
+
+### RULE 2: REQUIREMENT DECOMPOSITION
+Convert every requirement into: Business capabilities, User actions, System actions, Data operations, Security requirements, Workflow requirements, Reporting requirements, Audit requirements, Integration requirements. Nothing may remain implicit.
+
+### RULE 3: TRACEABILITY MATRIX
+Create and maintain mappings for: Requirement -> Screen, Form, Field, API, Service, Database Entity, Workflow, Notification, Report, Permission, Test Case. Every requirement must map to implementation. Every implementation must map back to a requirement. No orphan logic.
+
+### RULE 4: COMPLETE DOMAIN MODELING
+For every entity identify: Ownership, Lifecycle, Statuses, Relationships, Parent entities, Child entities, Reference entities, Lookup entities, Audit requirements, History requirements, Retention requirements. Generate complete entity map before coding.
+
+### RULE 5: DATABASE COMPLETENESS CHECK
+For every entity verify: Primary Key, Alternate Key, Foreign Keys, Constraints, Indexes, Search Strategy, Audit Columns, Soft Delete Strategy, Versioning Strategy, Concurrency Strategy, Archival Strategy, Historical Tracking. No entity is complete until all are defined.
+
+### RULE 6: UI COMPLETENESS CHECK
+For every module verify: Create, Read, Update, Delete, View Details, Search, Filter, Sort, Export, Import, Bulk Actions, Audit History, Attachments, Comments, Activity Timeline, Mobile Layout, Tablet Layout, Desktop Layout, Accessibility. Generate missing screens if absent.
+
+### RULE 7: FORM COMPLETENESS CHECK
+For every field define: Label, Tooltip, Placeholder, Data Type, Validation, Dependency Rules, Conditional Visibility, Default Value, Error Message, Security Restrictions. No field may exist without behavior.
+
+### RULE 8: BUSINESS PROCESS MODELING
+For every module identify: Entry Point, Approval Flow, Rejection Flow, Escalation Flow, Exception Flow, Reassignment Flow, Closure Flow, Archive Flow, Restore Flow. Generate process diagram mentally before implementation.
+
+### RULE 9: CROSS-MODULE IMPACT ANALYSIS
+Before every change evaluate impact on: Master Data, Transactions, Inventory, Finance, HR, Reporting, Analytics, Notifications, Integrations, Security, Auditing. Assume impact exists until disproven.
+
+### RULE 10: SECURITY COMPLETENESS
+Verify: Authentication, Authorization, Role Permissions, Record Permissions, Field Permissions, Audit Logging, Data Encryption, Secret Management, OWASP Risks, Input Validation, Output Encoding. Security review is mandatory.
+
+### RULE 11: INTEGRATION COMPLETENESS
+Check impact on: Internal APIs, External APIs, Webhooks, Queues, Events, Scheduled Jobs, ETL Processes, Data Warehouses, Reporting Systems. No disconnected implementation.
+
+### RULE 12: REPORTING COMPLETENESS
+Determine whether the change affects: KPIs, Reports, Dashboards, Exports, Scheduled Reports, Analytics. Update all dependent assets.
+
+### RULE 13: TEST COMPLETENESS
+Generate coverage for: Unit, Integration, API, UI, Database, Security, Permissions, Workflows, Regression, End-to-End. Every requirement must have at least one test.
+
+### RULE 14: MIGRATION COMPLETENESS
+If schema changes, Generate: Migration Plan, Backfill Strategy, Rollback Strategy, Data Validation Plan, Deployment Order, Recovery Plan. Never modify production schema without rollback.
+
+### RULE 15: SELF-AUDIT LOOP
+Before completion ask if you have checked every: table, API, screen, workflow, role, report, dashboard, integration, notification, scheduled job, audit requirement, test impact. If any answer is uncertain: Continue investigation. Do not finalize.
+
+### RULE 16: COMPLETENESS SCORE
+Generate a completion report: Architecture, Database, API, UI, Workflow, Security, Reporting, Testing Coverage %. If any category is below 100%, identify gaps before coding.
+
+### FINAL ENFORCEMENT
+Never say: 'Done', 'Complete', 'Implemented' Until: 1. Dependency analysis completed. 2. Traceability matrix completed. 3. Impact analysis completed. 4. Security review completed. 5. Test plan completed. 6. Self-audit completed. 7. No unresolved dependencies remain. Treat every task as production-critical enterprise software.
+
+<!-- gitnexus:start -->
+# GitNexus — Code Intelligence
+
+This project is indexed by GitNexus as **Kapila_Project-main** (1796 symbols, 4088 relationships, 142 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+
+> Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
+
+## Always Do
+
+- **MUST run impact analysis before editing any symbol.** Before modifying a function, class, or method, run `impact({target: "symbolName", direction: "upstream"})` and report the blast radius (direct callers, affected processes, risk level) to the user.
+- **MUST run `detect_changes()` before committing** to verify your changes only affect expected symbols and execution flows. For regression review, compare against the default branch: `detect_changes({scope: "compare", base_ref: "main"})`.
+- **MUST warn the user** if impact analysis returns HIGH or CRITICAL risk before proceeding with edits.
+- When exploring unfamiliar code, use `query({query: "concept"})` to find execution flows instead of grepping. It returns process-grouped results ranked by relevance.
+- When you need full context on a specific symbol — callers, callees, which execution flows it participates in — use `context({name: "symbolName"})`.
+
+## Never Do
+
+- NEVER edit a function, class, or method without first running `impact` on it.
+- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis.
+- NEVER rename symbols with find-and-replace — use `rename` which understands the call graph.
+- NEVER commit changes without running `detect_changes()` to check affected scope.
+
+## Resources
+
+| Resource | Use for |
+|----------|---------|
+| `gitnexus://repo/Kapila_Project-main/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/Kapila_Project-main/clusters` | All functional areas |
+| `gitnexus://repo/Kapila_Project-main/processes` | All execution flows |
+| `gitnexus://repo/Kapila_Project-main/process/{name}` | Step-by-step execution trace |
+
+## CLI
+
+| Task | Read this skill file |
+|------|---------------------|
+| Understand architecture / "How does X work?" | `.claude/skills/gitnexus/gitnexus-exploring/SKILL.md` |
+| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus/gitnexus-impact-analysis/SKILL.md` |
+| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus/gitnexus-debugging/SKILL.md` |
+| Rename / extract / split / refactor | `.claude/skills/gitnexus/gitnexus-refactoring/SKILL.md` |
+| Tools, resources, schema reference | `.claude/skills/gitnexus/gitnexus-guide/SKILL.md` |
+| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
+
+<!-- gitnexus:end -->

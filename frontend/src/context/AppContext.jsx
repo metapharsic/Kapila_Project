@@ -8,8 +8,10 @@ export function AppProvider({ children }) {
   // but stock names and details are shared across Indent autocomplete + Issuance
   const [stockNames, setStockNames] = useState([]);
   const [stocks, setStocks] = useState([]);
+  const [reorderAlerts, setReorderAlerts] = useState([]);
   const [currentScreen, setCurrentScreen] = useState("dashboard");
   const [indentPreFill, setIndentPreFill] = useState(null);
+  const [indentSmartPreFill, setIndentSmartPreFill] = useState(null);
   const [navBlocker, setNavBlocker] = useState(null);
 
   const changeScreen = useCallback(async (newScreen) => {
@@ -28,15 +30,26 @@ export function AppProvider({ children }) {
     } catch {}
   }, []);
 
+  const refreshReorderAlerts = useCallback(async () => {
+    try {
+      const res = await api.reorderPoints.alerts();
+      if (res && res.success) setReorderAlerts(res.data || []);
+    } catch {}
+  }, []);
+
   return (
-    <AppContext.Provider value={{ 
-      stockNames, 
-      stocks, 
-      refreshStockNames, 
+    <AppContext.Provider value={{
+      stockNames,
+      stocks,
+      reorderAlerts,
+      refreshReorderAlerts,
+      refreshStockNames,
       currentScreen, 
       setCurrentScreen: changeScreen,
       indentPreFill,
       setIndentPreFill,
+      indentSmartPreFill,
+      setIndentSmartPreFill,
       setNavBlocker
     }}>
       {children}

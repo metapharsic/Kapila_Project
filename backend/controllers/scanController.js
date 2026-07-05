@@ -1,5 +1,44 @@
 const db = require("../db");
-const { ocrImage, structureWithOllama, transcribeAudio } = require("../services/localAI");
+const { ocrImage, structureWithOllama, scanImageStructured, transcribeAudio } = require("../services/localAI");
+const { fuzzyMatchBatch } = require("../services/fuzzyMatch");
+const { normalizeUnit, convertQty } = require("../utils/units");
+
+// Attach stock linkage (item_code + suggested canonical name) to each scanned
+// item WITHOUT altering what the paper said. The scanned name, quantity and unit
+// are preserved EXACTLY so the digital indent mirrors the raised slip. We only:
+//   - clean the unit token (grm→g, no→pcs) — same value, tidier label
+//   - attach item_code so availability/issuance can resolve stock reliably
+//   - expose a `suggested_name` the UI can offer, without overwriting the scan
+// Unit conversion (grm→kg etc.) happens later at ISSUANCE deduction, not here —
+// pre-converting was making the indent show "weird" numbers vs the paper.
+async function canonicalizeToStock(parsedItems, fuzzyResults) {
+  // A blank / unreadable qty must stay null so the UI flags "needs quantity"
+  // instead of silently becoming 0 (which then fails positive() validation).
+  const qtyMissing = (q) => q == null || q === "" || isNaN(parseFloat(q));
+
+  return parsedItems.map((it) => {
+    const match = fuzzyResults[(it.name || "").trim()];
+    const unit = normalizeUnit(it.unit);          // token cleanup only — value unchanged
+    const qty = qtyMissing(it.qty) ? null : parseFloat(it.qty);
+
+    const scannedPrice = parseFloat(it.price) > 0 ? parseFloat(it.price) : null;
+
+    if (!match) {
+      return { ...it, name: it.name, qty, unit, item_code: "KPL-NEW", match_via: null, scanned_price: scannedPrice };
+    }
+
+    return {
+      ...it,
+      name: it.name,                              // keep EXACTLY what was scanned
+      qty,                                         // keep EXACTLY what was scanned
+      unit,                                        // keep scanned unit (tidied token)
+      item_code: match.item_code,                  // link to stock for availability
+      match_via: match.via,
+      suggested_name: match.name && match.name !== it.name ? match.name : undefined,
+      scanned_price: scannedPrice,                 // fallback rate when no/stale stock price exists
+    };
+  });
+}
 
 // ── POST /api/scan/indent ──────────────────────────────────────────────────
 // Accepts: { image: base64string, mime_type: string }
@@ -11,32 +50,17 @@ async function scanIndent(req, res, next) {
       return res.status(400).json({ success: false, error: "image and mime_type are required." });
     }
 
-    // 1. OCR the image locally
-    const rawText = await ocrImage(image, mime_type);
-    if (!rawText || rawText.trim().length < 5) {
-      return res.status(422).json({ success: false, error: "Could not extract text from image. Please use a clearer photo." });
-    }
-
-    // 2. Structure the raw text with local LLM
-    const parsed = await structureWithOllama(rawText, "indent");
+    // 1+2. Single-pass: OCR + structure the image in ONE Gemini call
+    const parsed = await scanImageStructured(image, mime_type, "indent");
 
     if (!parsed.items || !Array.isArray(parsed.items) || parsed.items.length === 0) {
       return res.status(422).json({ success: false, error: "No items could be extracted. Please check the image quality." });
     }
 
-    // 3. Enrich with item codes from stock
+    // 3. Enrich with item codes + canonicalize units to store availability
     const names = parsed.items.map((it) => it.name.trim());
-    const stockMatches = await db("stock")
-      .select("name", "item_code")
-      .whereIn(db.raw("LOWER(name)"), names.map((n) => n.toLowerCase()));
-
-    const nameToCodeMap = {};
-    stockMatches.forEach((m) => { nameToCodeMap[m.name.toLowerCase()] = m.item_code; });
-
-    const enrichedItems = parsed.items.map((it) => ({
-      ...it,
-      item_code: nameToCodeMap[it.name.trim().toLowerCase()] || "KPL-NEW",
-    }));
+    const fuzzyResults = names.length ? await fuzzyMatchBatch(names) : {};
+    const enrichedItems = await canonicalizeToStock(parsed.items, fuzzyResults);
 
     // 3.5 Validate department
     let finalDept = "SI-MEALS"; // Default safe fallback
@@ -54,8 +78,15 @@ async function scanIndent(req, res, next) {
         items: enrichedItems.map((it) => ({
           name: it.name,
           qty: it.qty,
-          unit: it.unit || "kg",
+          unit: it.unit || "pcs",
           item_code: it.item_code || "KPL-NEW",
+          original_unit: it.original_unit,   // set when qty was unit-converted
+          unit_mismatch: it.unit_mismatch,   // true when store person should verify
+          scanned_name: it.name,             // exact OCR text — needed to teach an alias on correction
+          match_via: it.match_via || null,   // "alias" | "exact" | "fuzzy" | null (unmatched)
+          suggested_name: it.suggested_name || null,
+          scanned_price: it.scanned_price || null,   // OCR-read price — fallback rate when unmatched
+          confidence: it.confidence !== undefined ? it.confidence : 1.0,
         })),
       },
     });
@@ -68,39 +99,91 @@ async function scanIndent(req, res, next) {
 // Accepts: { image: base64string, mime_type: string }
 async function scanPurchase(req, res, next) {
   try {
-    const { image, mime_type } = req.body;
+    const { image, mime_type, po_id } = req.body;
     if (!image || !mime_type) {
       return res.status(400).json({ success: false, error: "image and mime_type are required." });
     }
 
-    // 1. OCR
-    const rawText = await ocrImage(image, mime_type);
-    if (!rawText || rawText.trim().length < 5) {
-      return res.status(422).json({ success: false, error: "Could not extract text from image. Please use a clearer photo." });
-    }
-
-    // 2. Structure
-    const parsed = await structureWithOllama(rawText, "purchase");
+    // 1+2. Single-pass: OCR + structure in ONE Gemini call (pass known names for canonicalization)
+    const stockNameRows = await db("stock").distinct("name").orderBy("name");
+    const knownStockNames = stockNameRows.map((r) => r.name);
+    const parsed = await scanImageStructured(image, mime_type, "purchase", knownStockNames);
 
     if (!parsed.items || !Array.isArray(parsed.items)) {
       return res.status(422).json({ success: false, error: "No items could be extracted from the receipt." });
     }
 
-    // 3. Enrich with item codes
-    const names = parsed.items.map((it) => it.name.trim());
-    const stockMatches = await db("stock")
-      .select("name", "item_code")
-      .whereIn(db.raw("LOWER(name)"), names.map((n) => n.toLowerCase()));
+    // Fetch PO details and items if po_id is provided
+    let poItems = [];
+    let poDetails = null;
+    if (po_id) {
+      poDetails = await db("purchase_orders").where("id", po_id).first();
+      if (poDetails) {
+        poItems = await db("purchase_order_items").where("po_id", po_id).select("*");
+      }
+    }
 
-    const nameToCodeMap = {};
-    stockMatches.forEach((m) => { nameToCodeMap[m.name.toLowerCase()] = m.item_code; });
+    // 3. Enrich items (match against PO items if available, or fall back to general stock)
+    const enrichedItems = parsed.items.map((it) => {
+      let matchedPoItem = null;
+      const cleanItName = it.name.trim().toLowerCase();
 
-    const enrichedItems = parsed.items.map((it) => ({
-      ...it,
-      item_code: nameToCodeMap[it.name.trim().toLowerCase()] || "",
-    }));
+      if (poItems.length > 0) {
+        // Try exact match
+        matchedPoItem = poItems.find(poIt => poIt.name.trim().toLowerCase() === cleanItName);
+        if (!matchedPoItem) {
+          // Try fuzzy / substring match
+          matchedPoItem = poItems.find(poIt => {
+            const cleanPoItName = poIt.name.trim().toLowerCase();
+            return cleanPoItName.includes(cleanItName) || cleanItName.includes(cleanPoItName);
+          });
+        }
+      }
 
-    res.json({ success: true, data: { supplier: parsed.supplier || null, items: enrichedItems } });
+      if (matchedPoItem) {
+        return {
+          ...it,
+          item_code: matchedPoItem.item_code,
+          price: it.price || matchedPoItem.unit_price, // Use invoice price if parsed, else PO unit price
+          po_matched: true,
+          po_qty: matchedPoItem.qty,
+          po_price: matchedPoItem.unit_price
+        };
+      } else {
+        return {
+          ...it,
+          item_code: "",
+          po_matched: false
+        };
+      }
+    });
+
+    // Fuzzy-match unresolved items against stock
+    const unmatchedItems = enrichedItems.filter(it => !it.item_code);
+    if (unmatchedItems.length > 0) {
+      const unmatchedNames = unmatchedItems.map(it => it.name.trim());
+      const fuzzyResults = await fuzzyMatchBatch(unmatchedNames);
+      enrichedItems.forEach(it => {
+        if (!it.item_code) {
+          const match = fuzzyResults[it.name.trim()];
+          if (match) {
+            it.item_code = match.item_code;
+            it.match_via = match.via;
+            it.match_score = match.score;
+            if (match.via !== "fuzzy") it.name = match.name;
+          }
+        }
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        supplier: parsed.supplier || (poDetails ? poDetails.supplier_name : null),
+        items: enrichedItems,
+        po_number: poDetails ? poDetails.po_number : null
+      }
+    });
   } catch (err) {
     next(err);
   }
@@ -122,21 +205,25 @@ async function scanText(req, res, next) {
       return res.status(422).json({ success: false, error: "Could not parse the text. Please try again with clearer formatting." });
     }
 
-    // Enrich with item codes
+    // Enrich with item codes + canonicalize units to store availability
     const names = (parsed.items || []).map((it) => it.name.trim());
-    const stockMatches = await db("stock")
-      .select("name", "item_code")
-      .whereIn(db.raw("LOWER(name)"), names.map((n) => n.toLowerCase()));
+    const fuzzyResults = names.length ? await fuzzyMatchBatch(names) : {};
+    const enrichedItems = await canonicalizeToStock(parsed.items, fuzzyResults);
 
-    const nameToCodeMap = {};
-    stockMatches.forEach((m) => { nameToCodeMap[m.name.toLowerCase()] = m.item_code; });
-
-    const enrichedItems = (parsed.items || []).map((it) => ({
-      ...it,
-      item_code: nameToCodeMap[it.name.trim().toLowerCase()] || "",
-    }));
-
-    res.json({ success: true, data: { supplier: parsed.supplier || null, items: enrichedItems } });
+    res.json({
+      success: true,
+      data: {
+        supplier: parsed.supplier || null,
+        items: enrichedItems.map((it) => ({
+          name: it.name,
+          qty: it.qty,
+          unit: it.unit || "pcs",
+          item_code: it.item_code || "",
+          original_unit: it.original_unit,
+          unit_mismatch: it.unit_mismatch,
+        })),
+      },
+    });
   } catch (err) {
     next(err);
   }

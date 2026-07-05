@@ -63,7 +63,15 @@ export function StockTable({
   editReason = "Audit Correction",
   setEditReason = () => {},
   editNotes = "",
-  setEditNotes = () => {}
+  setEditNotes = () => {},
+  editName = "",
+  setEditName = () => {},
+  editUnit = "",
+  setEditUnit = () => {},
+  editPrice = "",
+  setEditPrice = () => {},
+  editItemCode = "",
+  setEditItemCode = () => {}
 }) {
   const [expandedItems, setExpandedItems] = useState({});
   const [expandedCards, setExpandedCards] = useState({});
@@ -100,6 +108,7 @@ export function StockTable({
           name: b.name,
           item_code: b.item_code,
           unit: b.unit,
+          category: b.category,
           remaining: 0,
           totalCost: 0,
           batchCount: 0,
@@ -136,6 +145,7 @@ export function StockTable({
                 <thead>
                   <tr>
                   <th>Item</th>
+                  <th>Category</th>
                   <th>Total Batches</th>
                   <th>Total Remaining</th>
                   <th>Avg Cost</th>
@@ -185,6 +195,13 @@ export function StockTable({
                             </div>
                           </div>
                         </td>
+                        <td>
+                          {item.category ? (
+                            <span className="chip" style={{ fontSize: 11, cursor: "default" }}>{item.category}</span>
+                          ) : (
+                            <span style={{ fontSize: 11, color: COLORS.muted }}>—</span>
+                          )}
+                        </td>
                         <td>{item.batches.length} batch(es)</td>
                         <td style={{ fontWeight: 500, color: healthy ? COLORS.success : COLORS.danger }}>
                           {item.remaining.toFixed(2)} {item.unit}
@@ -200,7 +217,7 @@ export function StockTable({
                       </tr>
                       {isExpanded && (
                         <tr>
-                          <td colSpan="6" style={{ padding: "10px 14px 16px 30px", background: COLORS.bg + "22" }}>
+                          <td colSpan="7" style={{ padding: "10px 14px 16px 30px", background: COLORS.bg + "22" }}>
                             <div style={{ border: `1px solid ${COLORS.border}55`, borderRadius: 8, padding: "14px 20px", background: COLORS.surface + "aa" }}>
                               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                                 <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", fontWeight: 600, letterSpacing: "0.06em", display: "flex", alignItems: "center", gap: 6 }}>
@@ -407,6 +424,23 @@ export function StockTable({
                         <p style={{ fontSize: 10, color: COLORS.muted, fontWeight: 600, marginBottom: 2 }}>ORIG QTY</p>
                         <p style={{ fontSize: 13, color: COLORS.text }}>{item.qty} {item.unit}</p>
                       </div>
+                      {!readOnly && (
+                        <div style={{ gridColumn: "span 2", display: "flex", gap: 8, marginTop: 10 }}>
+                          <Btn variant="ghost" small onClick={() => setPrintModalItem(item)} style={{ flex: 1, padding: "8px", border: `1px solid ${COLORS.border}`, display: "flex", justifyContent: "center", alignItems: "center" }}>
+                            <Printer size={14} style={{ marginRight: 6 }} /> Label
+                          </Btn>
+                          <Btn variant="ghost" small onClick={() => {
+                            setAdjustModalItem(item);
+                            setAdjustQty(item.remaining.toString());
+                            setAdjustMinAlert(item.min_alert_qty !== null ? item.min_alert_qty.toString() : "");
+                            setAdjustReason("Audit Correction");
+                            setAdjustNotes("");
+                          }} style={{ flex: 1, padding: "8px", display: "flex", justifyContent: "center", alignItems: "center" }}>
+                            <ClipboardList size={14} style={{ marginRight: 6 }} /> Adjust
+                          </Btn>
+                          <Btn variant="danger" small onClick={() => remove(item.id)} style={{ padding: "8px 12px" }}>✕</Btn>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -423,6 +457,7 @@ export function StockTable({
                 <thead>
                   <tr>
                   <th>Item</th>
+                  <th>Category</th>
                   <th>Batch</th>
                   <th>Original Qty</th>
                   <th>Remaining</th>
@@ -449,44 +484,90 @@ export function StockTable({
                       transition: "background 0.2s"
                     }}>
                       <td style={{ fontWeight: 500, borderLeft: isLow ? `3px solid ${COLORS.danger}` : "3px solid transparent", paddingLeft: 11 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          {(() => {
-                            const avatar = getInitialsAvatar(item.name);
-                            return (
-                              <div style={{
-                                width: 32,
-                                height: 32,
-                                borderRadius: "50%",
-                                background: avatar.bg,
-                                color: avatar.fg,
-                                display: "flex",
+                        {editingId === item.id ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                            <label style={{ fontSize: 9, color: COLORS.muted }}>Item Code:</label>
+                            <input
+                              type="text"
+                              value={editItemCode}
+                              onChange={(e) => setEditItemCode(e.target.value)}
+                              style={{ padding: "4px 8px", fontSize: 12, background: COLORS.bg, border: `1px solid ${COLORS.border}`, color: COLORS.text, borderRadius: 4, width: "100%" }}
+                            />
+                            <label style={{ fontSize: 9, color: COLORS.muted }}>Item Name:</label>
+                            <input
+                              type="text"
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              style={{ padding: "4px 8px", fontSize: 12, background: COLORS.bg, border: `1px solid ${COLORS.border}`, color: COLORS.text, borderRadius: 4, width: "100%" }}
+                            />
+                          </div>
+                        ) : (
+                          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                            {(() => {
+                              const avatar = getInitialsAvatar(item.name);
+                              return (
+                                <div style={{
+                                  width: 32,
+                                  height: 32,
+                                  borderRadius: "50%",
+                                  background: avatar.bg,
+                                  color: avatar.fg,
+                                  display: "flex",
                                   alignItems: "center",
                                   justifyContent: "center",
                                   fontSize: 12,
                                   fontWeight: 600,
                                   flexShrink: 0
-                              }}>
-                                {avatar.text}
-                              </div>
-                            );
-                          })()}
-                          <div>
-                            <span style={{ color: COLORS.accent, fontSize: 10, display: "block", fontWeight: 600, letterSpacing: "0.04em" }}>{item.item_code}</span>
-                            <span style={{ fontSize: "14px" }}>{item.name}</span>
-                            {isLow && (
-                              <span style={{ color: COLORS.danger, fontSize: 10, display: "flex", alignItems: "center", gap: 3, marginTop: 2, fontWeight: 600, letterSpacing: "0.04em" }}>
-                                <AlertCircle size={10} /> LOW STOCK
-                              </span>
-                            )}
+                                }}>
+                                  {avatar.text}
+                                </div>
+                              );
+                            })()}
+                            <div>
+                              <span style={{ color: COLORS.accent, fontSize: 10, display: "block", fontWeight: 600, letterSpacing: "0.04em" }}>{item.item_code}</span>
+                              <span style={{ fontSize: "14px" }}>{item.name}</span>
+                              {isLow && (
+                                <span style={{ color: COLORS.danger, fontSize: 10, display: "flex", alignItems: "center", gap: 3, marginTop: 2, fontWeight: 600, letterSpacing: "0.04em" }}>
+                                  <AlertCircle size={10} /> LOW STOCK
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
+                        )}
+                      </td>
+                      <td>
+                        {item.category
+                          ? <span className="chip" style={{ fontSize: 11, cursor: "default" }}>{item.category}</span>
+                          : <span style={{ color: COLORS.muted, fontSize: 11 }}>—</span>}
                       </td>
                       <td>
                         {item.batch_no
                           ? <span style={{ fontFamily: "monospace", fontSize: 11, color: COLORS.purple, background: COLORS.purple + "18", padding: "2px 6px", borderRadius: 4 }}>{item.batch_no}</span>
                           : <span style={{ color: COLORS.muted, fontSize: 11 }}>—</span>}
                       </td>
-                      <td>{item.qty} {item.unit}</td>
+                      <td>
+                        {editingId === item.id ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            <span style={{ fontSize: 11, color: COLORS.muted }}>Orig Qty: {item.qty}</span>
+                            <select
+                              value={editUnit}
+                              onChange={(e) => setEditUnit(e.target.value)}
+                              style={{ padding: "4px 8px", fontSize: 12, background: COLORS.bg, border: `1px solid ${COLORS.border}`, color: COLORS.text, borderRadius: 4, width: "100%" }}
+                            >
+                              <option value="kg">kg</option>
+                              <option value="g">g</option>
+                              <option value="pcs">pcs</option>
+                              <option value="box">box</option>
+                              <option value="l">l</option>
+                              <option value="ml">ml</option>
+                              <option value="packet">packet</option>
+                              <option value="bottle">bottle</option>
+                            </select>
+                          </div>
+                        ) : (
+                          <>{item.qty} {item.unit}</>
+                        )}
+                      </td>
                       <td>
                         {editingId === item.id ? (
                           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -534,7 +615,22 @@ export function StockTable({
                           </>
                         )}
                       </td>
-                      <td>{item.price ? `₹${parseFloat(item.price).toFixed(2)} / ${item.unit}` : "—"}</td>
+                      <td>
+                        {editingId === item.id ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            <label style={{ fontSize: 9, color: COLORS.muted }}>Unit Price (₹):</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editPrice}
+                              onChange={(e) => setEditPrice(e.target.value)}
+                              style={{ width: 80, padding: "4px 8px", fontSize: 12, background: COLORS.bg, border: `1px solid ${COLORS.border}`, color: COLORS.text, borderRadius: 4 }}
+                            />
+                          </div>
+                        ) : (
+                          item.price ? `₹${parseFloat(item.price).toFixed(2)} / ${item.unit}` : "—"
+                        )}
+                      </td>
                       <td>
                         {item.price ? (
                           <>
@@ -548,21 +644,31 @@ export function StockTable({
                       <td style={{ color: COLORS.muted }}>{formatDate(item.date)}</td>
                       {!readOnly && (
                         <td>
-                          <div style={{ display: "flex", gap: 4 }}>
-                            <Btn variant="ghost" small onClick={() => setPrintModalItem(item)} title="Print Label" style={{ padding: "6px 8px", border: `1px solid ${COLORS.border}` }}>
-                              <Printer size={14} />
-                            </Btn>
-                            <Btn variant="ghost" small onClick={() => {
-                              setAdjustModalItem(item);
-                              setAdjustQty(item.remaining.toString());
-                              setAdjustMinAlert(item.min_alert_qty !== null ? item.min_alert_qty.toString() : "");
-                              setAdjustReason("Audit Correction");
-                              setAdjustNotes("");
-                            }} style={{ padding: "6px 8px" }}>
-                              <Edit3 size={14} />
-                            </Btn>
-                            <Btn variant="danger" small onClick={() => remove(item.id)}>✕</Btn>
-                          </div>
+                          {editingId === item.id ? (
+                            <div style={{ display: "flex", gap: 6, flexDirection: "column" }}>
+                              <Btn variant="success" small onClick={() => saveEdit(item.id)}>Save</Btn>
+                              <Btn variant="ghost" small onClick={() => startEdit(null)} style={{ border: `1px solid ${COLORS.border}`, fontSize: 11, padding: "4px 8px" }}>Cancel</Btn>
+                            </div>
+                          ) : (
+                            <div style={{ display: "flex", gap: 4 }}>
+                              <Btn variant="ghost" small onClick={() => setPrintModalItem(item)} title="Print Label" style={{ padding: "6px 8px", border: `1px solid ${COLORS.border}` }}>
+                                <Printer size={14} />
+                              </Btn>
+                              <Btn variant="ghost" small onClick={() => {
+                                setAdjustModalItem(item);
+                                setAdjustQty(item.remaining.toString());
+                                setAdjustMinAlert(item.min_alert_qty !== null ? item.min_alert_qty.toString() : "");
+                                setAdjustReason("Audit Correction");
+                                setAdjustNotes("");
+                              }} title="Adjust Qty / Discrepancy" style={{ padding: "6px 8px", border: `1px solid ${COLORS.border}` }}>
+                                <ClipboardList size={14} />
+                              </Btn>
+                              <Btn variant="ghost" small onClick={() => startEdit(item)} style={{ padding: "6px 8px" }} title="Edit Item Details">
+                                <Edit3 size={14} />
+                              </Btn>
+                              <Btn variant="danger" small onClick={() => remove(item.id)}>✕</Btn>
+                            </div>
+                          )}
                         </td>
                       )}
                     </tr>

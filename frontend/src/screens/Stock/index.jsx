@@ -3,13 +3,14 @@ import Section from "../../components/Section";
 import Card from "../../components/Card";
 import Btn from "../../components/Btn";
 import SearchBar from "../../components/SearchBar";
-import { COLORS } from "../../styles/colors";
+import { COLORS, STOCK_CATEGORIES } from "../../styles/colors";
 import { usePaginatedApi } from "../../hooks/useApi";
 import * as api from "../../api";
 import { useAppContext } from "../../context/AppContext";
+import { useAuth } from "../../context/AuthContext";
 import {
   LayoutList, Download, RefreshCw, BarChart2, ShoppingBag, Filter,
-  AlertOctagon
+  AlertOctagon, PackagePlus
 } from "lucide-react";
 
 import { today } from "../../utils/dates";
@@ -21,6 +22,8 @@ import ProcurementTab from "./ProcurementTab";
 import InsightsTab from "./InsightsTab";
 import PrintPreviewModal from "./PrintPreviewModal";
 import QuickAdjustmentModal from "./QuickAdjustmentModal";
+import AddItemDrawer from "./AddItemDrawer";
+import EditItemDrawer from "./EditItemDrawer";
 
 // Extracted shared components
 import { StockKpiCards } from "../../components/StockMaster/StockKpiCards";
@@ -28,17 +31,24 @@ import StoreAlertsPanel from "../../components/StockMaster/StoreAlertsPanel";
 import { StockTable } from "../../components/StockMaster/StockTable";
 
 export default function StockScreen() {
-  const { stocks, refreshStockNames } = useAppContext();
+  const { stocks, refreshStockNames, reorderAlerts, refreshReorderAlerts } = useAppContext();
+  const { hasPermission, roles } = useAuth();
+  const canEditStock = hasPermission("stock.edit") || hasPermission("stock.delete");
+  const isStoreManager = roles.some((r) => r.key === "store_manager");
   const [msg, setMsg]   = useState("");
-  const [filters, setFilters] = useState({ low_stock: "", expiry_status: "", supplier: "", active_only: "" });
+  const [filters, setFilters] = useState({ low_stock: "", expiry_status: "", supplier: "", active_only: "", category: "" });
   const [stats, setStats]     = useState({ total_spend: 0, store_value: 0, low_stock_value: 0 });
-  const { items, total, page, loading, error, fetch } = usePaginatedApi(api.stock.list);
+  const { items, total, page, loading, error, fetch, setItems, setTotal } = usePaginatedApi(api.stock.list);
 
   const [editingId, setEditingId] = useState(null);
   const [editRemaining, setEditRemaining] = useState("");
   const [editMinAlert, setEditMinAlert] = useState("");
   const [editReason, setEditReason] = useState("Audit Correction");
   const [editNotes, setEditNotes] = useState("");
+  const [editName, setEditName] = useState("");
+  const [editUnit, setEditUnit] = useState("");
+  const [editPrice, setEditPrice] = useState("");
+  const [editItemCode, setEditItemCode] = useState("");
 
   // Print Label Preview Modal State
   const [printModalItem, setPrintModalItem] = useState(null);
@@ -60,6 +70,7 @@ export default function StockScreen() {
   const [ledgerTotal, setLedgerTotal] = useState(0);
   const [insightsData, setInsightsData] = useState(null);
   const [insightsLoading, setInsightsLoading] = useState(false);
+  const [chartItem, setChartItem] = useState("");
 
   const [groupByItem, setGroupByItem] = useState(false);
 
@@ -80,6 +91,8 @@ export default function StockScreen() {
     try {
       const res = await api.stock.insights();
       setInsightsData(res.data);
+      const firstItem = (res.data?.priceTrends || [])[0]?.name || "";
+      setChartItem(firstItem);
     } catch {}
     setInsightsLoading(false);
   };
@@ -123,20 +136,52 @@ export default function StockScreen() {
     }
   };
 
-  useEffect(() => { load(); }, []);
+  const handleNLPSearch = async (queryText) => {
+    setMsg("AI parsing query...");
+    try {
+      const res = await api.stock.searchNLP(queryText);
+      if (res.success && res.data) {
+        setItems(res.data);
+        setTotal(res.data.length);
+        setMsg(`AI Search results for: "${queryText}" (${res.data.length} items found) ✓`);
+        setTimeout(() => setMsg(""), 4000);
+      } else {
+        setMsg("No items found matching the AI query.");
+        setTimeout(() => setMsg(""), 3000);
+      }
+    } catch (err) {
+      setMsg("AI Search failed: " + err.message);
+      setTimeout(() => setMsg(""), 3000);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    refreshReorderAlerts();
+  }, []);
 
   useEffect(() => {
     const syncOffline = async () => {
       if (!navigator.onLine) return;
-      const queue = JSON.parse(localStorage.getItem("kapila_offline_stock") || "[]");
-      if (queue.length === 0) return;
-      
-      setMsg(`Syncing ${queue.length} offline records...`);
+      // Cross-tab lock: only one tab flushes the queue at a time.
+      const lockKey = "kapila_offline_stock_lock";
+      const now = Date.now();
+      const lock = parseInt(localStorage.getItem(lockKey) || "0", 10);
+      if (lock && now - lock < 30000) return;
+      localStorage.setItem(lockKey, String(now));
+
       try {
-        for (const item of queue) {
-          await api.stock.create(item);
+        const queue = JSON.parse(localStorage.getItem("kapila_offline_stock") || "[]");
+        if (queue.length === 0) return;
+
+        setMsg(`Syncing ${queue.length} offline records...`);
+        // Sync one at a time; drop each from the queue as soon as it succeeds
+        // so a later failure never replays an already-synced item.
+        while (queue.length > 0) {
+          await api.stock.create(queue[0]);
+          queue.shift();
+          localStorage.setItem("kapila_offline_stock", JSON.stringify(queue));
         }
-        localStorage.removeItem("kapila_offline_stock");
         setMsg("Synced offline purchases successfully ✓");
         load({ page: 1 });
         refreshStockNames();
@@ -144,6 +189,7 @@ export default function StockScreen() {
       } catch (err) {
         setMsg("Sync error: " + err.message);
       } finally {
+        localStorage.removeItem(lockKey);
         setTimeout(() => setMsg(""), 3000);
       }
     };
@@ -168,6 +214,10 @@ export default function StockScreen() {
     setEditMinAlert(item.min_alert_qty !== null ? item.min_alert_qty.toString() : "");
     setEditReason("Audit Correction");
     setEditNotes("");
+    setEditName(item.name || "");
+    setEditUnit(item.unit || "kg");
+    setEditPrice(item.price !== null && item.price !== undefined ? item.price.toString() : "");
+    setEditItemCode(item.item_code || "");
   };
 
   const saveEdit = async (id) => {
@@ -176,7 +226,11 @@ export default function StockScreen() {
         remaining: parseFloat(editRemaining),
         min_alert_qty: editMinAlert.trim() === "" ? null : parseFloat(editMinAlert),
         reason: editReason,
-        notes: editNotes.trim() === "" ? null : editNotes
+        notes: editNotes.trim() === "" ? null : editNotes,
+        name: editName.trim() === "" ? undefined : editName,
+        unit: editUnit,
+        price: editPrice.trim() === "" ? undefined : parseFloat(editPrice),
+        item_code: editItemCode.trim() === "" ? undefined : editItemCode
       });
       setEditingId(null);
       load();
@@ -205,10 +259,15 @@ export default function StockScreen() {
     URL.revokeObjectURL(url);
   };
 
-  const lowStockItems = stocks.filter((item) => {
-    const pct = item.qty > 0 ? (item.remaining / item.qty) * 100 : 0;
-    return item.min_alert_qty !== null ? item.remaining <= item.min_alert_qty : pct < 25;
-  });
+  const lowStockItems = reorderAlerts.map(a => ({
+    id: a.id,
+    name: a.name,
+    item_code: a.item_code,
+    remaining: a.current_stock,
+    qty: a.min_qty > 0 ? Math.max(a.min_qty * 2, a.reorder_qty) : a.reorder_qty,
+    unit: a.unit,
+    min_alert_qty: a.min_qty
+  }));
 
   const expiringSoonItems = stocks.filter((item) => {
     if (!item.expiry_date || item.remaining <= 0) return false;
@@ -216,7 +275,7 @@ export default function StockScreen() {
     const expiryVal = new Date(item.expiry_date);
     const diffTime = expiryVal - todayVal;
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays >= 0 && diffDays <= 3;
+    return diffDays <= 3;
   });
 
   const handleReorderClick = (item) => {
@@ -266,6 +325,8 @@ export default function StockScreen() {
   };
 
   const [alertsExpanded, setAlertsExpanded] = useState(false);
+  const [addDrawerOpen, setAddDrawerOpen] = useState(false);
+  const [editItem, setEditItem] = useState(null);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 0, height: "100%" }}>
@@ -388,7 +449,12 @@ export default function StockScreen() {
                 {label}
               </button>
             ))}
-            <div style={{ marginLeft: "auto" }}>
+            <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+              {isStoreManager && (
+                <Btn small onClick={() => setAddDrawerOpen(true)} title="Add a new item to stock">
+                  <PackagePlus size={14} style={{ marginRight: 4 }} /> Add Item
+                </Btn>
+              )}
               <Btn small variant="ghost" onClick={exportCSV} title="Export current view to CSV">
                 Export CSV
               </Btn>
@@ -398,7 +464,34 @@ export default function StockScreen() {
           {activeTab === "inventory" && (
             <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
               <div style={{ padding: "14px 20px", borderBottom: `1px solid ${COLORS.border}`, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", background: COLORS.bg + "22", flexShrink: 0 }}>
-                <SearchBar onSearch={(q) => load({ page: 1, q })} placeholder="Search items…" style={{ flex: 1, minWidth: 200 }} />
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", flex: 1, minWidth: 280 }}>
+                  <SearchBar onSearch={(q) => load({ page: 1, q })} placeholder="Search items…" style={{ flex: 1 }} />
+                  <button 
+                    onClick={() => {
+                      const q = prompt("Ask AI to filter stock (e.g. 'show spices under 5kg expiring soon'):");
+                      if (q) handleNLPSearch(q);
+                    }}
+                    style={{
+                      background: COLORS.brand || "#e8a838",
+                      color: "white",
+                      border: "none",
+                      borderRadius: "8px",
+                      padding: "8px 14px",
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      boxShadow: "0 2px 4px rgba(232, 168, 56, 0.2)",
+                      transition: "all 0.15s ease",
+                      whiteSpace: "nowrap"
+                    }}
+                    title="Natural Language Search via Gemini AI"
+                  >
+                    ✨ AI Search
+                  </button>
+                </div>
                 <Btn variant="ghost" small onClick={() => {
                   const nextVal = !groupByItem;
                   setGroupByItem(nextVal);
@@ -460,6 +553,26 @@ export default function StockScreen() {
                     <option value="">All Suppliers</option>
                     {uniqueSuppliers.map((sup) => <option key={sup} value={sup}>{sup}</option>)}
                   </select>
+
+                  <select
+                    value={filters.category}
+                    onChange={(e) => handleFilterChange("category", e.target.value)}
+                    className={filters.category ? "chip active" : "chip"}
+                    style={{
+                      fontSize: 12,
+                      paddingRight: "24px",
+                      appearance: "none",
+                      backgroundImage: `url("data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E")`,
+                      backgroundRepeat: "no-repeat",
+                      backgroundPosition: "right 8px center",
+                      backgroundSize: "10px",
+                      cursor: "pointer",
+                      outline: "none"
+                    }}
+                  >
+                    <option value="">All Categories</option>
+                    {STOCK_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
                 </div>
               </div>
 
@@ -472,17 +585,17 @@ export default function StockScreen() {
                 limit={LIMIT}
                 onPage={(p) => load({ page: p })}
                 groupByItem={groupByItem}
-                readOnly={false}
-                
+                readOnly={!canEditStock}
+
                 setPrintModalItem={setPrintModalItem}
                 setAdjustModalItem={setAdjustModalItem}
                 setAdjustQty={setAdjustQty}
                 setAdjustMinAlert={setAdjustMinAlert}
                 setAdjustReason={setAdjustReason}
                 setAdjustNotes={setAdjustNotes}
-                remove={remove}
-                editingId={editingId}
-                startEdit={startEdit}
+                remove={(id) => setEditItem(items.find((i) => i.id === id))}
+                editingId={null}
+                startEdit={(item) => setEditItem(item)}
                 saveEdit={saveEdit}
                 editRemaining={editRemaining}
                 setEditRemaining={setEditRemaining}
@@ -492,6 +605,14 @@ export default function StockScreen() {
                 setEditReason={setEditReason}
                 editNotes={editNotes}
                 setEditNotes={setEditNotes}
+                editName={editName}
+                setEditName={setEditName}
+                editUnit={editUnit}
+                setEditUnit={setEditUnit}
+                editPrice={editPrice}
+                setEditPrice={setEditPrice}
+                editItemCode={editItemCode}
+                setEditItemCode={setEditItemCode}
               />
             </div>
           )}
@@ -546,6 +667,30 @@ export default function StockScreen() {
         load={load}
         refreshActiveTab={refreshActiveTab}
         setMsg={setMsg}
+      />
+      {/* Add New Item Drawer */}
+      <AddItemDrawer
+        open={addDrawerOpen}
+        onClose={() => setAddDrawerOpen(false)}
+        onSaved={() => {
+          load({ page: 1 });
+          refreshStockNames();
+          refreshActiveTab();
+          setMsg("Item added ✓");
+          setTimeout(() => setMsg(""), 3000);
+        }}
+      />
+      {/* Edit / Append / Delete Item Drawer */}
+      <EditItemDrawer
+        item={editItem}
+        onClose={() => setEditItem(null)}
+        onSaved={() => {
+          load({ page: 1 });
+          refreshStockNames();
+          refreshActiveTab();
+          setMsg("Item updated ✓");
+          setTimeout(() => setMsg(""), 3000);
+        }}
       />
       {msg && <p style={{ display: "none" }}>{msg}</p>}
     </div>

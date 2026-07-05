@@ -1,0 +1,11 @@
+{"level":"WARN","timestamp":"2026-07-03T17:18:30.808Z","logger":"kafkajs","message":"KafkaJS v2.0.0 switched default partitioner. To retain the same partitioning behavior as in previous versions, create the producer with the option \"createPartitioner: Partitioners.LegacyPartitioner\". See the migration guide at https://kafka.js.org/docs/migration-guide-v2.0.0#producer-new-default-partitioner for details. Silence this warning by setting the environment variable \"KAFKAJS_NO_PARTITIONER_WARNING=1\""}
+Kapila backend running on http://localhost:3001
+✅ DB schema up to date
+✅ Gemini API ready (model: gemini-3.5-flash)
+(node:35584) TimeoutNegativeWarning: -1783099111228 is a negative number.
+Timeout duration was set to 1.
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"level":"INFO","timestamp":"2026-07-03T17:18:31.237Z","logger":"kafkajs","message":"[Consumer] Starting","groupId":"kapila-event-log"}
+{"level":"ERROR","timestamp":"2026-07-03T17:18:31.244Z","logger":"kafkajs","message":"[Connection] Response GroupCoordinator(key: 10, version: 2)","broker":"localhost:9092","clientId":"kapila-backend-consumer","error":"The group coordinator is not available","correlationId":4,"size":55}
+{"level":"INFO","timestamp":"2026-07-03T17:18:35.564Z","logger":"kafkajs","message":"[ConsumerGroup] Consumer has joined the group","groupId":"kapila-event-log","memberId":"kapila-backend-consumer-cc34af11-fe4a-49e6-aab2-a4300c36ab0e","leaderId":"kapila-backend-consumer-cc34af11-fe4a-49e6-aab2-a4300c36ab0e","isLeader":true,"memberAssignment":{"stock-events":[0],"indent-events":[0],"issuance-events":[0]},"groupProtocol":"RoundRobinAssigner","duration":4326}
+[KafkaConsumer] listening on: stock-events, indent-events, issuance-events

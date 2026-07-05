@@ -1,0 +1,10 @@
+{"level":"WARN","timestamp":"2026-07-03T17:37:12.680Z","logger":"kafkajs","message":"KafkaJS v2.0.0 switched default partitioner. To retain the same partitioning behavior as in previous versions, create the producer with the option \"createPartitioner: Partitioners.LegacyPartitioner\". See the migration guide at https://kafka.js.org/docs/migration-guide-v2.0.0#producer-new-default-partitioner for details. Silence this warning by setting the environment variable \"KAFKAJS_NO_PARTITIONER_WARNING=1\""}
+Kapila backend running on http://localhost:3001
+✅ DB schema up to date
+✅ Gemini API ready (model: gemini-3.5-flash)
+(node:35440) TimeoutNegativeWarning: -1783100233229 is a negative number.
+Timeout duration was set to 1.
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"level":"INFO","timestamp":"2026-07-03T17:37:13.243Z","logger":"kafkajs","message":"[Consumer] Starting","groupId":"kapila-event-log"}
+{"level":"INFO","timestamp":"2026-07-03T17:37:36.844Z","logger":"kafkajs","message":"[ConsumerGroup] Consumer has joined the group","groupId":"kapila-event-log","memberId":"kapila-backend-consumer-3981d5c5-a8ba-4374-9a73-8a485f16b308","leaderId":"kapila-backend-consumer-3981d5c5-a8ba-4374-9a73-8a485f16b308","isLeader":true,"memberAssignment":{"stock-events":[0],"indent-events":[0],"issuance-events":[0]},"groupProtocol":"RoundRobinAssigner","duration":23600}
+[KafkaConsumer] listening on: stock-events, indent-events, issuance-events

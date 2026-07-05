@@ -2,21 +2,35 @@ import KplCodeBadge from "../../../components/KplCodeBadge";
 import { COLORS } from "../../../styles/colors";
 import { Lock, Square, CheckSquare2, ShieldCheck } from "lucide-react";
 
+const UNIT_OPTIONS = ["kg", "g", "L", "ml", "pcs", "dozen", "box", "bottle", "pkt", "tin", "jar", "bulk"];
+
 export default function IssuanceItemRow({
   idx,
   item,
-  issueQty,
   available,
+  issueQty,
   onQtyChange,
   isConfirmed = false,
   onToggleConfirm = () => {},
+  onUnitChange = null,
   unitPrice = 0,
+  cost = 0,
+  baseUnit = "kg",
 }) {
   const numQty = parseFloat(issueQty) || 0;
   const numAvail = parseFloat(available) || 0;
   const isInsufficient = numAvail < numQty;
+  const isMismatch = cost === null;
+  // Unit is editable only when the item is matched to real stock (has item_code)
+  // and not yet confirmed. Fixing it here persists to the stock's base unit.
+  const canEditUnit = !!onUnitChange && !isConfirmed && item.item_code && item.item_code !== "KPL-NEW";
 
-  const isDisableConfirm = isConfirmed || numAvail <= 0;
+  // Cost mismatch is informational only (display can't convert unit → price),
+  // it must never block confirming — backend re-validates the real unit
+  // conversion at issuance time and throws a clear error if truly incompatible.
+  // A permanent, unrecoverable-without-master-data-edit lock here was trapping
+  // whole indents that had even one item with a stale/mismatched unit.
+  const isDisableConfirm = numAvail <= 0;
 
   return (
     <tr
@@ -111,19 +125,42 @@ export default function IssuanceItemRow({
         </div>
       </td>
 
-      {/* UNIT */}
-      <td style={tdStyle({ width: 70, color: COLORS.muted })}>
-        {item.unit || "kg"}
+      {/* UNIT — editable dropdown to fix a mismatch; persists to stock base unit */}
+      <td style={tdStyle({ width: 88, color: COLORS.muted })}>
+        {canEditUnit ? (
+          <select
+            value={item.unit || "kg"}
+            onChange={(e) => onUnitChange(idx, e.target.value)}
+            title={isMismatch ? "Unit mismatch — pick the correct unit. Saves to stock." : "Change unit (saves to stock)"}
+            style={{
+              width: "100%",
+              padding: "4px 6px",
+              borderRadius: 6,
+              fontSize: 12,
+              cursor: "pointer",
+              color: COLORS.text,
+              backgroundColor: isMismatch ? "#fff7ed" : "#ffffff",
+              border: `1.5px solid ${isMismatch ? "#f59e0b" : "#e2e8f0"}`,
+              outline: "none",
+            }}
+          >
+            {UNIT_OPTIONS.map((u) => (
+              <option key={u} value={u}>{u}</option>
+            ))}
+          </select>
+        ) : (
+          item.unit || "kg"
+        )}
       </td>
 
       {/* PRICE */}
       <td style={tdStyle({ width: 80, color: COLORS.muted })}>
-        ₹{unitPrice.toFixed(2)}
+        ₹{unitPrice.toFixed(2)} / {baseUnit}
       </td>
 
       {/* COST */}
       <td style={tdStyle({ width: 90, fontWeight: 600, color: COLORS.accent })}>
-        ₹{(numQty * unitPrice).toFixed(2)}
+        {cost !== null ? `₹${cost.toFixed(2)}` : <span style={{ color: COLORS.danger, fontSize: 11, cursor: "help" }} title={`Cannot convert ${item.unit} to ${baseUnit}. Update base unit in Master Data or fix indent unit.`}>⚠ Mismatch</span>}
       </td>
 
       {/* ✓ (CONFIRMED) CHECKBOX */}
@@ -139,9 +176,11 @@ export default function IssuanceItemRow({
           title={
             isConfirmed 
               ? "Item confirmed — cannot be undone. Use Issue & Update Stock to submit." 
-              : numAvail <= 0 
-                ? "Cannot confirm — item is out of stock" 
-                : "Confirm item"
+              : cost === null
+                ? `Cannot convert ${item.unit} to ${baseUnit || "kg"}. Please update the item base unit in Master Data or fix the indent unit.`
+                : numAvail <= 0 
+                  ? "Cannot confirm — item is out of stock" 
+                  : "Confirm item"
           }
           style={{
             background: "none",

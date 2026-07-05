@@ -189,7 +189,7 @@ export default function AuditScreen() {
                 </div>
                 <div>
                   <span style={{ fontSize: 10, fontWeight: 700, color: COLORS.muted, textTransform: "uppercase", display: "block" }}>Department Scope</span>
-                  <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>{detailAudit.department_id ? "Scoped" : "All Departments (Global)"}</span>
+                  <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>{detailAudit.department_id ? detailAudit.department_name : "All Departments (Global)"}</span>
                 </div>
                 <div>
                   <span style={{ fontSize: 10, fontWeight: 700, color: COLORS.muted, textTransform: "uppercase", display: "block" }}>Date Created</span>
@@ -411,7 +411,7 @@ export default function AuditScreen() {
                       >
                         <td style={{ fontWeight: 600, color: COLORS.brand }}>{a.reference}</td>
                         <td style={{ fontWeight: 500 }}>{a.auditor_name}</td>
-                        <td style={{ color: COLORS.muted }}>{a.department_id ? "Scoped" : "Global Central Store"}</td>
+                        <td style={{ color: COLORS.muted }}>{a.department_id ? a.department_name : "Global Central Store"}</td>
                         <td>{new Date(a.created_at).toLocaleDateString()}</td>
                         <td style={{ fontWeight: 600, color: COLORS.muted }}>{a.items_count || 0} items</td>
                         <td>

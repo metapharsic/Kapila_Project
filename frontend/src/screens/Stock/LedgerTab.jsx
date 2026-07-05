@@ -44,7 +44,7 @@ const LedgerTab = ({ ledgerLoading, ledgerData, ledgerPage, ledgerTotal, limit, 
                     </span>
                   </td>
                   <td style={{ color: isPurchase ? COLORS.success : isIssue ? COLORS.coral : COLORS.text, fontWeight: 500, padding: "10px 14px" }}>
-                    {isPurchase ? "+" : isIssue ? "-" : ""}{item.qty}
+                    {isPurchase ? "+" : isIssue ? "-" : ""}{item.qty} {item.unit && <span style={{ fontSize: 11, color: COLORS.muted, fontWeight: 400 }}>{item.unit}</span>}
                   </td>
                   <td style={{ color: COLORS.muted, fontSize: 12, padding: "10px 14px" }}>
                     {isPurchase ? `From ${item.detail || "Unknown"}` : isIssue ? `Issued to ${item.detail}` : `Detail: ${item.detail}`}
@@ -56,7 +56,7 @@ const LedgerTab = ({ ledgerLoading, ledgerData, ledgerPage, ledgerTotal, limit, 
         </table>
       </div>
       <div style={{ padding: "12px 20px", borderTop: `1px solid ${COLORS.border}` }}>
-        <Pagination page={ledgerPage} total={ledgerTotal} limit={limit} onPageChange={onPage} />
+        <Pagination page={ledgerPage} total={ledgerTotal} limit={limit} onPage={onPage} />
       </div>
     </div>
   );

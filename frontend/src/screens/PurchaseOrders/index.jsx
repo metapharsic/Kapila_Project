@@ -8,7 +8,8 @@ import { COLORS, UNITS } from "../../styles/colors";
 import { usePaginatedApi } from "../../hooks/useApi";
 import { useAppContext } from "../../context/AppContext";
 import * as api from "../../api";
-import { Plus, ArrowLeft, FileText, Truck, CheckCircle, XCircle, Clock, ChevronRight, Mic, FileImage, Loader, Camera } from "lucide-react";
+import { Plus, ArrowLeft, FileText, Truck, CheckCircle, XCircle, Clock, ChevronRight, Mic, FileImage, Loader, Camera, Scale } from "lucide-react";
+import RateComparisonModal from "./RateComparisonModal";
 
 const LIMIT = 20;
 import { today } from "../../utils/dates";
@@ -16,6 +17,8 @@ import { useLocalSpeech } from "../../hooks/useLocalSpeech";
 
 const STATUS_CONFIG = {
   Draft:     { bg: "#f1f5f9", text: "#64748b", icon: <Clock size={11} />, dot: "#94a3b8" },
+  Pending:   { bg: "#fffbeb", text: "#b45309", icon: <Clock size={11} />, dot: "#f59e0b" },
+  Approved:  { bg: "#ecfdf5", text: "#059669", icon: <CheckCircle size={11} />, dot: "#10b981" },
   Sent:      { bg: "#ecfdf5", text: "#059669", icon: <FileText size={11} />, dot: "#10b981" },
   Received:  { bg: "#eff6ff", text: "#2563eb", icon: <CheckCircle size={11} />, dot: "#3b82f6" },
   Cancelled: { bg: "#fff1f2", text: "#e11d48", icon: <XCircle size={11} />, dot: "#f43f5e" },
@@ -37,11 +40,13 @@ export default function PurchaseOrdersScreen() {
   const [form, setForm]         = useState({ supplier_id: "", date: today(), notes: "" });
   const [lineItems, setLineItems] = useState([{ ...emptyItem }]);
   const [submitting, setSubmitting] = useState(false);
+  const [ratesCache, setRatesCache] = useState({});
 
   const fileInputRef = useRef();
   const cameraInputRef = useRef();
   const [scanningBill, setScanningBill] = useState(false);
   const [showVoicePanel, setShowVoicePanel] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const { listening, interimText, startRecording, stopRecording } = useLocalSpeech();
 
@@ -178,6 +183,19 @@ export default function PurchaseOrdersScreen() {
       if (key === "name") {
         const match = stocks.find((s) => s.name.toLowerCase() === val.toLowerCase());
         if (match) next[idx].item_code = match.item_code;
+
+        if (val.trim()) {
+          const itemKey = val.toLowerCase();
+          if (!ratesCache[itemKey]) {
+            api.stock.supplierRates(val)
+              .then(res => {
+                if (res && res.success && res.data) {
+                  setRatesCache(prev => ({ ...prev, [itemKey]: res.data }));
+                }
+              })
+              .catch(err => console.error("Error fetching supplier rates:", err));
+          }
+        }
       }
       return next;
     });
@@ -357,7 +375,7 @@ export default function PurchaseOrdersScreen() {
           </button>
           <div>
             <h1 style={{ fontSize: 20, fontWeight: 700, color: COLORS.text }}>{detail.po_number}</h1>
-            <p style={{ fontSize: 12, color: COLORS.muted }}>{detail.supplier_name} · {detail.date}</p>
+            <p style={{ fontSize: 12, color: COLORS.muted }}>{detail.supplier_name} · {new Date(detail.date).toLocaleDateString()}</p>
           </div>
           <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
             <StatusBadge status={detail.status} />
@@ -374,7 +392,7 @@ export default function PurchaseOrdersScreen() {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16, flexShrink: 0 }}>
           {[
             ["Supplier", detail.supplier_name],
-            ["PO Date", detail.date],
+            ["PO Date", new Date(detail.date).toLocaleDateString()],
             ["GSTIN", detail.supplier_gstin || "—"],
             ["Phone", detail.supplier_phone || "—"],
             ["Total Amount", `₹${fmt(detail.total_amount)}`],
@@ -457,6 +475,9 @@ export default function PurchaseOrdersScreen() {
             New Purchase Order
           </h3>
           <div style={{ display: "flex", gap: 8 }}>
+            <Btn variant="ghost" onClick={() => setCompareOpen(true)} icon={<Scale size={16} />} style={{ fontSize: 13, fontWeight: "bold", padding: "8px 12px" }}>
+              Compare Vendor Rates
+            </Btn>
             <Btn variant="ghost" onClick={() => setShowVoicePanel(!showVoicePanel)} icon={<Mic size={16} />} style={{ fontSize: 13, fontWeight: "bold", padding: "8px 12px" }}>
               {showVoicePanel ? "Standard" : "Voice Input"}
             </Btn>
@@ -634,14 +655,27 @@ export default function PurchaseOrdersScreen() {
             <tbody>
               {lineItems.map((it, idx) => (
                 <tr key={idx}>
-                  <td style={{ padding: "6px 10px" }}>
-                    <input
-                      list="stock-names"
-                      value={it.name}
-                      onChange={(e) => updateLine(idx, "name", e.target.value)}
-                      placeholder="Item name"
-                      style={{ background: "#fff", border: `1px solid ${COLORS.border}`, color: COLORS.text, borderRadius: 6, padding: "6px 10px", fontSize: 12, width: "100%", minWidth: 150 }}
-                    />
+                  <td style={{ padding: "6px 10px", verticalAlign: "top" }}>
+                    <div style={{ position: "relative" }}>
+                      <input
+                        list="stock-names"
+                        value={it.name}
+                        onChange={(e) => updateLine(idx, "name", e.target.value)}
+                        placeholder="Item name"
+                        style={{ background: "#fff", border: `1px solid ${COLORS.border}`, color: COLORS.text, borderRadius: 6, padding: "6px 10px", fontSize: 12, width: "100%", minWidth: 150 }}
+                      />
+                      {ratesCache[it.name?.toLowerCase()]?.length > 0 && (
+                        <div style={{ fontSize: 10, color: COLORS.muted, marginTop: 4 }}>
+                          Cheapest: <strong>{ratesCache[it.name.toLowerCase()][0].supplier}</strong> (₹{ratesCache[it.name.toLowerCase()][0].price})
+                          <button onClick={() => {
+                             updateLine(idx, "unit_price", ratesCache[it.name.toLowerCase()][0].price);
+                             if (!form.supplier_id && ratesCache[it.name.toLowerCase()][0].supplier_id) {
+                               setForm(f => ({ ...f, supplier_id: ratesCache[it.name.toLowerCase()][0].supplier_id.toString() }));
+                             }
+                          }} style={{ marginLeft: 6, cursor: "pointer", color: COLORS.brand, border: "none", background: "none", textDecoration: "underline", padding: 0 }}>Use Rate</button>
+                        </div>
+                      )}
+                    </div>
                   </td>
                   <td style={{ padding: "6px 10px" }}>
                     <input
@@ -708,9 +742,15 @@ export default function PurchaseOrdersScreen() {
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 10, paddingTop: 16, borderTop: `1px solid ${COLORS.border}` }}>
+        <div style={{ display: "flex", gap: 10, paddingTop: 16, borderTop: `1px solid ${COLORS.border}`, flexWrap: "wrap" }}>
           <Btn onClick={submit} loading={submitting} style={{ flex: 1 }}>Create Purchase Order</Btn>
           <Btn variant="ghost" onClick={autoDraft}>Auto-Draft (Low Stock)</Btn>
+          <Btn variant="ghost" onClick={generateWhatsAppPO} disabled={lowStockItems.length === 0} style={{ color: COLORS.success, borderColor: COLORS.success }}>
+            Share via WhatsApp
+          </Btn>
+          <Btn variant="ghost" onClick={copyPOToClipboard} disabled={lowStockItems.length === 0} style={{ color: COLORS.accent, borderColor: COLORS.accent }}>
+            Copy PO
+          </Btn>
           <Btn variant="ghost" onClick={() => {
             setForm({ supplier_id: "", date: today(), notes: "" });
             setLineItems([{ ...emptyItem }]);
@@ -816,7 +856,7 @@ export default function PurchaseOrdersScreen() {
                             </span>
                           </td>
                           <td style={{ fontWeight: 500 }}>{po.supplier_name}</td>
-                          <td style={{ color: COLORS.muted }}>{po.date}</td>
+                          <td style={{ color: COLORS.muted }}>{new Date(po.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
                           <td>
                             <span style={{
                               display: "inline-flex", alignItems: "center", gap: 5,
@@ -848,6 +888,8 @@ export default function PurchaseOrdersScreen() {
           )}
         </Card>
       </div>
+
+      <RateComparisonModal open={compareOpen} onClose={() => setCompareOpen(false)} stocks={stocks} />
     </div>
   );
 }

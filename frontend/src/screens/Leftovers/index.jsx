@@ -15,7 +15,7 @@ import { today } from "../../utils/dates";
 const LIMIT = 20;
 
 export default function LeftoverScreen({ noSection }) {
-  const [form, setForm] = useState({ dept: DEPARTMENTS[0], date: today(), item: "", qty: "", unit: "plates" });
+  const [form, setForm] = useState({ dept: DEPARTMENTS[0], date: today(), item: "", qty: "", unit: "plates", carried_forward: true });
   const [msg, setMsg]   = useState("");
   const [deptFilter, setDeptFilter] = useState("");
   const { items, total, page, loading, error, fetch } = usePaginatedApi(api.leftovers.list);
@@ -29,7 +29,7 @@ export default function LeftoverScreen({ noSection }) {
     if (!form.item || !form.qty) return;
     try {
       await api.leftovers.create({ ...form, qty: parseFloat(form.qty) });
-      setForm({ dept: DEPARTMENTS[0], date: today(), item: "", qty: "", unit: "plates" });
+      setForm({ dept: DEPARTMENTS[0], date: today(), item: "", qty: "", unit: "plates", carried_forward: true });
       setMsg("Leftover recorded ✓");
       setTimeout(() => setMsg(""), 2000);
       load({ page: 1 });
@@ -51,9 +51,13 @@ export default function LeftoverScreen({ noSection }) {
             {["plates", "portions", "kg", "L", "pcs"].map((u) => <option key={u}>{u}</option>)}
           </Select>
         </div>
+        <Select label="Disposition" value={form.carried_forward ? "carry_forward" : "waste"} onChange={(e) => setForm((f) => ({ ...f, carried_forward: e.target.value === "carry_forward" }))}>
+          <option value="carry_forward">Carry Forward (Reuse)</option>
+          <option value="waste">Discard (Waste)</option>
+        </Select>
         <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
           <Btn onClick={submit} style={{ flex: 1 }}>Record Leftover</Btn>
-          <Btn variant="ghost" onClick={() => setForm({ dept: DEPARTMENTS[0], date: today(), item: "", qty: "", unit: "plates" })}>Clear</Btn>
+          <Btn variant="ghost" onClick={() => setForm({ dept: DEPARTMENTS[0], date: today(), item: "", qty: "", unit: "plates", carried_forward: true })}>Clear</Btn>
         </div>
         {msg && <p style={{ color: COLORS.success, fontSize: 12, marginTop: 8, textAlign: "center" }}>{msg}</p>}
       </Card>
@@ -81,11 +85,17 @@ export default function LeftoverScreen({ noSection }) {
               <tbody>
                 {items.map((l) => (
                   <tr key={l.id}>
-                    <td style={{ color: COLORS.muted }}>{l.date}</td>
+                    <td style={{ color: COLORS.muted }}>{new Date(l.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</td>
                     <td style={{ color: COLORS.accent, fontWeight: 500 }}>{l.dept}</td>
                     <td>{l.item}</td>
                     <td>{l.qty} {l.unit}</td>
-                    <td><span className="badge" style={{ background: "#1a2a1a", color: COLORS.success }}>Carried forward</span></td>
+                    <td>
+                      {l.carried_forward !== false ? (
+                        <span className="badge" style={{ background: "#1a2a1a", color: COLORS.success }}>Carried forward</span>
+                      ) : (
+                        <span className="badge" style={{ background: "#2a1a1a", color: COLORS.coral }}>Discarded (Waste)</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

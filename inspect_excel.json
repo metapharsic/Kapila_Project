@@ -1,0 +1,577 @@
+{
+  "TIFFINS ": [
+    {
+      "SOUTH INDIAN-- TIFFINES ": "PREPARED BY:",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "Date:",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "Time: ",
+      "Unnamed: 7": ""
+    },
+    {
+      "SOUTH INDIAN-- TIFFINES ": "S.No",
+      "Unnamed: 1": "ITEM NAME",
+      "Unnamed: 2": "QTY",
+      "Unnamed: 3": "REM",
+      "Unnamed: 4": "S.No",
+      "Unnamed: 5": "ITEM NAME",
+      "Unnamed: 6": "QTY",
+      "Unnamed: 7": "REM"
+    },
+    {
+      "SOUTH INDIAN-- TIFFINES ": 1,
+      "Unnamed: 1": "ATTA",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 47,
+      "Unnamed: 5": "PESARLU",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "SOUTH INDIAN-- TIFFINES ": 2,
+      "Unnamed: 1": "ATUKULU",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 48,
+      "Unnamed: 5": "PALLI CHUTNEY",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "SOUTH INDIAN-- TIFFINES ": 3,
+      "Unnamed: 1": "B.LEAF",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 49,
+      "Unnamed: 5": "PALLI ROUND",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    }
+  ],
+  "STAFF ": [
+    {
+      "a": "",
+      "Unnamed: 1": "PREPARED BY:",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "Date:",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "Time: ",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "Unnamed: 9": "",
+      "Unnamed: 10": ""
+    },
+    {
+      "a": "S.No",
+      "Unnamed: 1": "ITEM NAME",
+      "Unnamed: 2": "QTY",
+      "Unnamed: 3": "REM",
+      "Unnamed: 4": "S.No",
+      "Unnamed: 5": "ITEM NAME",
+      "Unnamed: 6": "QTY",
+      "Unnamed: 7": "REM",
+      "Unnamed: 8": "",
+      "Unnamed: 9": "",
+      "Unnamed: 10": ""
+    },
+    {
+      "a": 1,
+      "Unnamed: 1": "AROMARTIC PDR",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 30,
+      "Unnamed: 5": "PALLI CHUTNEY",
+      "Unnamed: 6": "",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "Unnamed: 9": "",
+      "Unnamed: 10": ""
+    },
+    {
+      "a": 2,
+      "Unnamed: 1": "ATTA",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 31,
+      "Unnamed: 5": "PALLI ROUND",
+      "Unnamed: 6": "",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "Unnamed: 9": "",
+      "Unnamed: 10": ""
+    },
+    {
+      "a": 3,
+      "Unnamed: 1": "ATUKULU",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 32,
+      "Unnamed: 5": "POTATO",
+      "Unnamed: 6": "",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "Unnamed: 9": "",
+      "Unnamed: 10": ""
+    }
+  ],
+  "SI- MEALS ": [
+    {
+      "SOUTH INDIAN-- MEALS ": "PREPARED BY:",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "Date:",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "Time: ",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "                                                                                                                                                                                                                                                                      ": "VEGETABLES",
+      "Unnamed: 10": "",
+      "Unnamed: 11": "",
+      "Unnamed: 12": "",
+      "Unnamed: 13": "",
+      "Unnamed: 14": "DISPOSABLES",
+      "Unnamed: 15": "",
+      "Unnamed: 16": "",
+      "Unnamed: 17": ""
+    },
+    {
+      "SOUTH INDIAN-- MEALS ": "S.No",
+      "Unnamed: 1": "ITEM NAME",
+      "Unnamed: 2": "QUANTITY",
+      "Unnamed: 3": "REMARKS",
+      "Unnamed: 4": "S.No",
+      "Unnamed: 5": "ITEM NAME",
+      "Unnamed: 6": "QUANTITY",
+      "Unnamed: 7": "REMARKS",
+      "Unnamed: 8": "",
+      "                                                                                                                                                                                                                                                                      ": "PREPARED BY:",
+      "Unnamed: 10": "",
+      "Unnamed: 11": "",
+      "Unnamed: 12": "",
+      "Unnamed: 13": "Date:",
+      "Unnamed: 14": "",
+      "Unnamed: 15": "",
+      "Unnamed: 16": "",
+      "Unnamed: 17": ""
+    },
+    {
+      "SOUTH INDIAN-- MEALS ": 1,
+      "Unnamed: 1": "ATTA",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 48,
+      "Unnamed: 5": "MAIDA",
+      "Unnamed: 6": "",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "                                                                                                                                                                                                                                                                      ": "S.No",
+      "Unnamed: 10": "ITEM NAME",
+      "Unnamed: 11": "QUANTITY",
+      "Unnamed: 12": "RATE",
+      "Unnamed: 13": "AMOUNT",
+      "Unnamed: 14": "S.No",
+      "Unnamed: 15": "ITEM NAME",
+      "Unnamed: 16": "QUANTITY",
+      "Unnamed: 17": "REMARKS"
+    },
+    {
+      "SOUTH INDIAN-- MEALS ": 2,
+      "Unnamed: 1": "ATUKULU",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 49,
+      "Unnamed: 5": "MAKKA CHUDWA",
+      "Unnamed: 6": "",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "                                                                                                                                                                                                                                                                      ": 1,
+      "Unnamed: 10": "ARATIKAYA",
+      "Unnamed: 11": "",
+      "Unnamed: 12": "",
+      "Unnamed: 13": "",
+      "Unnamed: 14": 1,
+      "Unnamed: 15": "3 CP",
+      "Unnamed: 16": "",
+      "Unnamed: 17": ""
+    },
+    {
+      "SOUTH INDIAN-- MEALS ": 3,
+      "Unnamed: 1": "B.LEAF",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 50,
+      "Unnamed: 5": "MANGO PICKLE",
+      "Unnamed: 6": "",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "                                                                                                                                                                                                                                                                      ": 2,
+      "Unnamed: 10": "BEANS",
+      "Unnamed: 11": "",
+      "Unnamed: 12": "",
+      "Unnamed: 13": "",
+      "Unnamed: 14": 2,
+      "Unnamed: 15": "8 CP",
+      "Unnamed: 16": "",
+      "Unnamed: 17": ""
+    }
+  ],
+  "NORTH INDIAN": [
+    {
+      "Unnamed: 0": "",
+      "NORTH INDIAN": "PREPARED BY:",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "Date:",
+      "Unnamed: 4": "",
+      "Unnamed: 5": "Time:",
+      "Unnamed: 6": "",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "Unnamed: 9": "",
+      "Unnamed: 10": "",
+      "Unnamed: 11": ""
+    },
+    {
+      "Unnamed: 0": "",
+      "NORTH INDIAN": "S.No",
+      "Unnamed: 2": "ITEM NAME",
+      "Unnamed: 3": "QTY",
+      "Unnamed: 4": "REMARKS",
+      "Unnamed: 5": "S.No",
+      "Unnamed: 6": "ITEM NAME",
+      "Unnamed: 7": "QTY",
+      "Unnamed: 8": "REMARKS",
+      "Unnamed: 9": "",
+      "Unnamed: 10": "",
+      "Unnamed: 11": ""
+    },
+    {
+      "Unnamed: 0": "",
+      "NORTH INDIAN": 1,
+      "Unnamed: 2": "AROMATIC POWDER",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "",
+      "Unnamed: 5": 53,
+      "Unnamed: 6": "SOYA SAUCE",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "Unnamed: 9": "",
+      "Unnamed: 10": "",
+      "Unnamed: 11": ""
+    },
+    {
+      "Unnamed: 0": "",
+      "NORTH INDIAN": 2,
+      "Unnamed: 2": "B.LEAF",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "",
+      "Unnamed: 5": 54,
+      "Unnamed: 6": "SALT SMALL",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "Unnamed: 9": "",
+      "Unnamed: 10": "",
+      "Unnamed: 11": ""
+    },
+    {
+      "Unnamed: 0": "",
+      "NORTH INDIAN": 3,
+      "Unnamed: 2": "BABY CORN",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "",
+      "Unnamed: 5": 55,
+      "Unnamed: 6": "SALT BIG",
+      "Unnamed: 7": "",
+      "Unnamed: 8": "",
+      "Unnamed: 9": "",
+      "Unnamed: 10": "",
+      "Unnamed: 11": ""
+    }
+  ],
+  "CHAT, JP Disposal, Softy.": [
+    {
+      "CHAT": "PREPARED BY:",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "Date:",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "Time:",
+      "Unnamed: 5": ""
+    },
+    {
+      "CHAT": "S.NO",
+      "Unnamed: 1": "ITEM NAME",
+      "Unnamed: 2": "QTY",
+      "Unnamed: 3": 49,
+      "Unnamed: 4": "Green Peas / \u0939\u0930\u093e \u092e\u091f\u0930",
+      "Unnamed: 5": ""
+    },
+    {
+      "CHAT": 1,
+      "Unnamed: 1": "Aamchur Powder/\u0906\u092e\u091a\u0942\u0930 \u092a\u093e\u0909\u0921\u0930",
+      "Unnamed: 2": "",
+      "Unnamed: 3": 50,
+      "Unnamed: 4": "Imly/ \u0907\u092e\u0932\u0940",
+      "Unnamed: 5": ""
+    },
+    {
+      "CHAT": 2,
+      "Unnamed: 1": "Aamchur Sabut /\u0906\u092e\u091a\u0942\u0930 \u0938\u093e\u092c\u0941\u0924\u094b",
+      "Unnamed: 2": "",
+      "Unnamed: 3": 51,
+      "Unnamed: 4": "Kurbani ka Meeta",
+      "Unnamed: 5": ""
+    },
+    {
+      "CHAT": 3,
+      "Unnamed: 1": "Ajwain/\u0905\u091c\u0935\u093e\u092f\u0928",
+      "Unnamed: 2": "",
+      "Unnamed: 3": 52,
+      "Unnamed: 4": "Milk / \u0926\u0942\u0927",
+      "Unnamed: 5": ""
+    }
+  ],
+  "CHINESE & DOSA": [
+    {
+      "CHINESE": "PREPARED BY:",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "Date:",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "Time:",
+      "Unnamed: 5": ""
+    },
+    {
+      "CHINESE": "S.No",
+      "Unnamed: 1": "ITEM NAME",
+      "Unnamed: 2": "QUANTITY",
+      "Unnamed: 3": "S.No",
+      "Unnamed: 4": "ITEM NAME",
+      "Unnamed: 5": "QUANTITY"
+    },
+    {
+      "CHINESE": 1,
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": 25,
+      "Unnamed: 4": "Spring Rolls",
+      "Unnamed: 5": ""
+    },
+    {
+      "CHINESE": 2,
+      "Unnamed: 1": "Arometic Powder",
+      "Unnamed: 2": "",
+      "Unnamed: 3": 26,
+      "Unnamed: 4": "Sunflower Oil /\u0938\u0942\u0930\u091c\u092e\u0941\u0916\u0940 \u0915\u093e \u0924\u0947\u0932",
+      "Unnamed: 5": ""
+    },
+    {
+      "CHINESE": 3,
+      "Unnamed: 1": "Biryani Rice",
+      "Unnamed: 2": "",
+      "Unnamed: 3": 27,
+      "Unnamed: 4": "Tomato Sauce/ \u091f\u092e\u093e\u091f\u0930 \u0915\u0940 \u0938\u093e\u0938\u0942",
+      "Unnamed: 5": ""
+    }
+  ],
+  "MOCKTAILS & Continental": [
+    {
+      "MOCKTAILS & ICE CREAMS": "PREPARED BY:",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "Date:",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "Time:",
+      "Unnamed: 5": ""
+    },
+    {
+      "MOCKTAILS & ICE CREAMS": "S.NO",
+      "Unnamed: 1": "ITEM NAME",
+      "Unnamed: 2": "QUANTITY",
+      "Unnamed: 3": "S.No",
+      "Unnamed: 4": "ITEM NAME",
+      "Unnamed: 5": "QUANTITY"
+    },
+    {
+      "MOCKTAILS & ICE CREAMS": 1,
+      "Unnamed: 1": "Badam",
+      "Unnamed: 2": "",
+      "Unnamed: 3": 27,
+      "Unnamed: 4": "Mint Syrup",
+      "Unnamed: 5": ""
+    },
+    {
+      "MOCKTAILS & ICE CREAMS": 2,
+      "Unnamed: 1": "Basil Seeds (Sabja Binj)",
+      "Unnamed: 2": "",
+      "Unnamed: 3": 28,
+      "Unnamed: 4": "Mango  crush",
+      "Unnamed: 5": ""
+    },
+    {
+      "MOCKTAILS & ICE CREAMS": 3,
+      "Unnamed: 1": "Blue Lagoon Syrup",
+      "Unnamed: 2": "",
+      "Unnamed: 3": 29,
+      "Unnamed: 4": "Oreo Biscuits",
+      "Unnamed: 5": ""
+    }
+  ],
+  " Restaurant": [
+    {
+      "RESTAURANT": "PREPARED BY:",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "DATE: ",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "RESTAURANT": "S.No",
+      "Unnamed: 1": "ITEM NAME",
+      "Unnamed: 2": "Morning",
+      "Unnamed: 3": "Evening",
+      "Unnamed: 4": "S.No",
+      "Unnamed: 5": "ITEM NAME",
+      "Unnamed: 6": "Morning",
+      "Unnamed: 7": "Evening"
+    },
+    {
+      "RESTAURANT": 1,
+      "Unnamed: 1": "MOPS",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 14,
+      "Unnamed: 5": "RAM JHADU",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "RESTAURANT": 2,
+      "Unnamed: 1": "THUMS UP 250ml",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 15,
+      "Unnamed: 5": "SPONGE",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "RESTAURANT": 3,
+      "Unnamed: 1": "SPRITE 250ml",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 16,
+      "Unnamed: 5": "HAND WASH",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    }
+  ],
+  "Room service": [
+    {
+      "ROOM SERVICE": "PREPARED BY:",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "Date:",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "ROOM SERVICE": "S.No",
+      "Unnamed: 1": "ITEM NAME",
+      "Unnamed: 2": "QUANTITY",
+      "Unnamed: 3": "REMARKS",
+      "Unnamed: 4": "S.No",
+      "Unnamed: 5": "ITEM NAME",
+      "Unnamed: 6": "QUANTITY",
+      "Unnamed: 7": "REMARKS"
+    },
+    {
+      "ROOM SERVICE": 1,
+      "Unnamed: 1": "DUST BIN COVER",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 21,
+      "Unnamed: 5": "BLANKET",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "ROOM SERVICE": 2,
+      "Unnamed: 1": "GOOD NIGHT (M)",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 22,
+      "Unnamed: 5": "BED SHEETS",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "ROOM SERVICE": 3,
+      "Unnamed: 1": "GOOD NIGHT (R)",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": 23,
+      "Unnamed: 5": "TOWELS",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    }
+  ],
+  "Sheet1": [
+    {
+      "Unnamed: 0": "",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "Unnamed: 0": "",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "Unnamed: 0": "",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "Unnamed: 0": "",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    },
+    {
+      "Unnamed: 0": "",
+      "Unnamed: 1": "",
+      "Unnamed: 2": "",
+      "Unnamed: 3": "",
+      "Unnamed: 4": "",
+      "Unnamed: 5": "",
+      "Unnamed: 6": "",
+      "Unnamed: 7": ""
+    }
+  ]
+}

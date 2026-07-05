@@ -1,7 +1,8 @@
 const db = require("../db");
 const multer = require("multer");
 const pdfParse = require("pdf-parse");
-const { ocrImage, structureWithOllama } = require("../services/localAI");
+const { ocrImage, structureWithOllama, scanImageStructured } = require("../services/localAI");
+const { fuzzyMatchBatch } = require("../services/fuzzyMatch");
 
 // ── Multer setup: accept PDF and images into memory ────────────────────────
 const storage = multer.memoryStorage();
@@ -36,57 +37,51 @@ async function scan(req, res, next) {
       return res.status(400).json({ success: false, error: "Supplier not found." });
     }
 
-    let rawText;
+    // Fetch distinct stock names to help Gemini canonicalize during structuring
+    const stockNameRows = await db("stock").distinct("name").orderBy("name");
+    const knownStockNames = stockNameRows.map((r) => r.name);
+
+    let extracted;
 
     if (req.file.mimetype === "application/pdf") {
-      // PDF: extract embedded text via pdf-parse (no network needed)
+      // PDF: extract embedded text via pdf-parse (no network needed), then structure
       const pdfData = await pdfParse(req.file.buffer);
-      rawText = pdfData.text;
+      const rawText = pdfData.text;
       if (!rawText || rawText.trim().length < 10) {
         return res.status(422).json({
           success: false,
           error: "PDF appears to be image-based (scanned). Please upload a photo/image of the document instead.",
         });
       }
+      extracted = await structureWithOllama(rawText, DELIVERY_PROMPT_TASK, knownStockNames);
     } else {
-      // Image: run Tesseract OCR locally
+      // Image: single-pass OCR + structure in ONE Gemini call
       const base64 = req.file.buffer.toString("base64");
-      rawText = await ocrImage(base64, req.file.mimetype);
-      if (!rawText || rawText.trim().length < 5) {
-        return res.status(422).json({
-          success: false,
-          error: "Could not extract text from image. Please use a clearer photo in good lighting.",
-        });
-      }
+      extracted = await scanImageStructured(base64, req.file.mimetype, DELIVERY_PROMPT_TASK, knownStockNames);
     }
-
-    // Structure the extracted text with local Ollama model
-    const extracted = await structureWithOllama(rawText, DELIVERY_PROMPT_TASK);
 
     if (!extracted.items || !Array.isArray(extracted.items)) {
       return res.status(422).json({ success: false, error: "AI could not extract items from this document. Please try a clearer image." });
     }
 
-    // Match item names against existing stock to get item_codes
-    const names = extracted.items.map((it) => (it.name || "").trim().toLowerCase()).filter(Boolean);
-    const stockMatches = names.length
-      ? await db("stock").select("name", "item_code", "unit").whereIn(db.raw("LOWER(name)"), names)
-      : [];
-
-    const nameMap = {};
-    stockMatches.forEach((m) => { nameMap[m.name.toLowerCase()] = m; });
+    // Fuzzy-match each item name (alias → exact → pg_trgm similarity)
+    const scannedNames = extracted.items.map((it) => (it.name || "").trim()).filter(Boolean);
+    const fuzzyResults = scannedNames.length ? await fuzzyMatchBatch(scannedNames) : {};
 
     const enrichedItems = extracted.items.map((it) => {
-      const key = (it.name || "").trim().toLowerCase();
-      const match = nameMap[key];
+      const key = (it.name || "").trim();
+      const match = fuzzyResults[key];
       return {
-        name: it.name,
+        name: match && match.via !== "fuzzy" ? match.name : it.name,
         qty: it.qty || 0,
-        unit: it.unit || "kg",
+        unit: it.unit || (match ? match.unit : null) || "kg",
         unit_price: it.unit_price || 0,
         landed_cost: ((it.qty || 0) * (it.unit_price || 0)).toFixed(2),
         item_code: match ? match.item_code : "",
         stock_match: !!match,
+        match_score: match ? match.score : null,
+        match_via: match ? match.via : null,
+        original_name: match && match.name !== it.name ? it.name : undefined,
       };
     });
 

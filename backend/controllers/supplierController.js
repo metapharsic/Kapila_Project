@@ -1,4 +1,5 @@
 const db = require("../db");
+const { publish } = require("../services/kafkaProducer");
 
 // GET /api/suppliers
 async function list(req, res, next) {
@@ -19,11 +20,43 @@ async function list(req, res, next) {
     const [{ count }] = await db("suppliers").modify(filter).count("id as count");
     const rows = await db("suppliers").modify(filter)
       .select("*")
-      .orderBy(sort || "name", order || "asc")
+      .orderBy([
+        { column: sort || "name", order: order || "asc" },
+        { column: "id", order: "desc" }
+      ])
       .offset(offset)
       .limit(limit);
 
-    res.json({ success: true, data: rows, total: parseInt(count), page: req.pagination.page, limit });
+    const enrichedRows = [];
+    for (const r of rows) {
+      const perf = await db("goods_receipt_notes")
+        .leftJoin("purchase_orders", "goods_receipt_notes.po_id", "purchase_orders.id")
+        .leftJoin("goods_receipt_items", "goods_receipt_notes.id", "goods_receipt_items.grn_id")
+        .where("goods_receipt_notes.supplier_id", r.id)
+        .select(
+          db.raw("AVG(CASE WHEN goods_receipt_notes.po_id IS NOT NULL AND goods_receipt_notes.date >= purchase_orders.date THEN (goods_receipt_notes.date - purchase_orders.date) ELSE NULL END) as avg_lead_time_days"),
+          db.raw("ROUND((COALESCE(SUM(goods_receipt_items.qty_accepted), 0) / NULLIF(SUM(goods_receipt_items.qty_ordered), 0) * 100)::numeric, 1) as fulfillment_rate")
+        )
+        .first();
+
+      let leadTimeScore = 100;
+      if (perf && perf.avg_lead_time_days !== null) {
+        const days = parseFloat(perf.avg_lead_time_days);
+        if (days <= 2) leadTimeScore = 100;
+        else if (days === 3) leadTimeScore = 80;
+        else if (days === 4) leadTimeScore = 60;
+        else leadTimeScore = 40;
+      }
+      const fulfillmentRate = perf && perf.fulfillment_rate ? parseFloat(perf.fulfillment_rate) : 100;
+      const score = Math.round(0.4 * leadTimeScore + 0.6 * fulfillmentRate);
+
+      enrichedRows.push({
+        ...r,
+        reliability_score: score
+      });
+    }
+
+    res.json({ success: true, data: enrichedRows, total: parseInt(count), page: req.pagination.page, limit });
   } catch (err) {
     next(err);
   }
@@ -51,6 +84,7 @@ async function create(req, res, next) {
       })
       .returning("*");
 
+    publish("supplier-events", { type: "supplier.create", id: row.id, name: row.name });
     res.status(201).json({ success: true, data: row });
   } catch (err) {
     next(err);
@@ -91,6 +125,7 @@ async function update(req, res, next) {
       })
       .returning("*");
 
+    publish("supplier-events", { type: "supplier.update", id: updatedRow.id, name: updatedRow.name });
     res.json({ success: true, data: updatedRow });
   } catch (err) {
     next(err);
@@ -119,6 +154,7 @@ async function remove(req, res, next) {
       return res.status(404).json({ success: false, error: "Supplier not found." });
     }
 
+    publish("supplier-events", { type: "supplier.delete", id: parseInt(id) });
     res.json({ success: true, message: "Supplier deleted successfully." });
   } catch (err) {
     next(err);
@@ -184,17 +220,32 @@ async function getPerformance(req, res, next) {
       .whereNotNull("price")
       .orderBy("date", "desc");
 
+    let leadTimeScore = 100;
+    if (perfStats && perfStats.avg_lead_time_days !== null) {
+      const days = parseFloat(perfStats.avg_lead_time_days);
+      if (days <= 2) leadTimeScore = 100;
+      else if (days === 3) leadTimeScore = 80;
+      else if (days === 4) leadTimeScore = 60;
+      else leadTimeScore = 40;
+    }
+    const fulfillmentRate = perfStats && perfStats.fulfillment_rate ? parseFloat(perfStats.fulfillment_rate) : 100;
+    const score = Math.round(0.4 * leadTimeScore + 0.6 * fulfillmentRate);
+
     res.json({
       success: true,
       data: {
-        supplier,
+        supplier: {
+          ...supplier,
+          reliability_score: score
+        },
         stats: {
           total_pos: parseInt(poStats.total_pos || 0),
           total_spend: parseFloat(poStats.total_spend || 0),
           completed_pos: parseInt(poStats.completed_pos || 0),
           pending_pos: parseInt(poStats.pending_pos || 0),
           avg_lead_time_days: perfStats && perfStats.avg_lead_time_days ? Math.round(parseFloat(perfStats.avg_lead_time_days) * 10) / 10 : null,
-          fulfillment_rate: perfStats && perfStats.fulfillment_rate ? parseFloat(perfStats.fulfillment_rate) : null
+          fulfillment_rate: perfStats && perfStats.fulfillment_rate ? parseFloat(perfStats.fulfillment_rate) : null,
+          reliability_score: score
         },
         recentPOs,
         itemsSupplied,

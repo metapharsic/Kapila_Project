@@ -4,6 +4,7 @@ const { requirePermission } = require("../middleware/authorize");
 
 // Recipe routes
 router.get("/recipes", requirePermission("recipes.view"), ctrl.listRecipes);
+router.get("/recipes/expiry-suggestions", requirePermission("recipes.view"), ctrl.getExpirySuggestions);
 router.post("/recipes", requirePermission("recipes.create"), ctrl.createRecipe);
 router.patch("/recipes/:id", requirePermission("recipes.edit"), ctrl.updateRecipe);
 router.delete("/recipes/:id", requirePermission("recipes.delete"), ctrl.removeRecipe);

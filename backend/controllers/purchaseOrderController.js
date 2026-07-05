@@ -1,4 +1,5 @@
 const db = require("../db");
+const { publish } = require("../services/kafkaProducer");
 
 // Helper to generate a unique PO number: PO-YYYYMMDD-XXXX
 async function generatePONumber(dateStr) {
@@ -40,8 +41,15 @@ async function list(req, res, next) {
     const rows = await db("purchase_orders")
       .join("suppliers", "purchase_orders.supplier_id", "suppliers.id")
       .modify(filter)
-      .select("purchase_orders.*", "suppliers.name as supplier_name")
-      .orderBy(sort ? `purchase_orders.${sort}` : "purchase_orders.date", order || "desc")
+      .select(
+        "purchase_orders.*", 
+        "suppliers.name as supplier_name",
+        db("purchase_order_items")
+          .count("id")
+          .whereRaw("po_id = purchase_orders.id")
+          .as("item_count")
+      )
+      .orderBy(sort ? `purchase_orders.${sort}` : "purchase_orders.date", order || "desc").orderBy("purchase_orders.id", "desc")
       .offset(offset)
       .limit(limit);
 
@@ -104,13 +112,18 @@ async function create(req, res, next) {
       };
     });
 
+    // Non-admin roles (store manager) can never self-finalize a PO — force it
+    // into the approval pipeline regardless of what status the client sent.
+    const isAdmin = req.user.roles?.some((r) => r.key === "admin") || req.user.isAdmin;
+    const finalStatus = isAdmin ? (status || "Draft") : "Pending";
+
     const result = await db.transaction(async (trx) => {
       const [po] = await trx("purchase_orders")
         .insert({
           po_number,
           supplier_id,
           date,
-          status: status || "Draft",
+          status: finalStatus,
           total_amount,
           notes: notes || null
         })
@@ -119,9 +132,16 @@ async function create(req, res, next) {
       const itemsToInsert = poItems.map(it => ({ ...it, po_id: po.id }));
       const savedItems = await trx("purchase_order_items").insert(itemsToInsert).returning("*");
 
+      // Trigger approval flow if status is pending
+      if (finalStatus.toLowerCase() === "pending") {
+        const { createApprovalRequest } = require("./approvalController");
+        await createApprovalRequest(trx, "purchase_orders", po.id, total_amount, req.user.id);
+      }
+
       return { ...po, items: savedItems };
     });
 
+    publish("purchase-order-events", { type: "purchase_order.create", id: result.id, po_number: result.po_number, total_amount: result.total_amount });
     res.status(201).json({ success: true, data: result });
   } catch (err) {
     next(err);
@@ -194,6 +214,7 @@ async function update(req, res, next) {
       return { ...po, items: updatedItems };
     });
 
+    publish("purchase-order-events", { type: "purchase_order.update", id: result.id, status: result.status });
     res.json({ success: true, data: result });
   } catch (err) {
     next(err);
@@ -214,6 +235,7 @@ async function remove(req, res, next) {
     }
 
     await db("purchase_orders").where("id", id).del();
+    publish("purchase-order-events", { type: "purchase_order.delete", id: existing.id, po_number: existing.po_number });
     res.json({ success: true, message: "Purchase Order deleted successfully." });
   } catch (err) {
     next(err);

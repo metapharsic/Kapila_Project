@@ -55,7 +55,9 @@ export default function IssuanceLeftPanel({
   let insufficientCount = 0;
   if (selected?.items) {
     selected.items.forEach((it, idx) => {
-      const avail = availableStock[it.name?.toLowerCase()] ?? 0;
+      const avail = (it.item_code && availableStock[it.item_code] != null)
+        ? availableStock[it.item_code]
+        : (availableStock[it.name?.toLowerCase()] ?? 0);
       const qty = parseFloat(issueQtys[idx] ?? it.qty) || 0;
       if (avail >= qty) sufficientCount++;
       else insufficientCount++;
@@ -121,6 +123,11 @@ export default function IssuanceLeftPanel({
             }}
           >
             <option value="">-- Choose pending indent --</option>
+            {selected && selected.scanned && !selected.id && (
+              <option value="" disabled>
+                📄 Scanned Indent ({selected.dept})
+              </option>
+            )}
             {pendingIndents.map((i) => (
               <option key={i.id} value={String(i.id)}>
                 {formatIndentLabel(i)}

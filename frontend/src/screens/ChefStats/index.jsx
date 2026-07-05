@@ -85,40 +85,91 @@ export default function ChefStatsScreen() {
     setDetailData(null);
   };
 
+  const exportToCSV = () => {
+    if (!overviewData || !overviewData.length) return;
+    
+    const headers = [
+      "Department", "Chef Name", "Plates Produced", "Items Issued", 
+      "Material Cost (Rs)", "Cost/Plate (Rs)", "Waste Rate (%)", 
+      "Total Anomalies", "Efficiency Score"
+    ];
+    
+    const rows = overviewData.map(d => [
+      d.dept_name,
+      d.chef_name,
+      d.total_plates,
+      d.total_items_issued,
+      d.estimated_cost,
+      d.cost_per_plate,
+      d.waste_rate_pct,
+      d.total_anomalies,
+      d.efficiency_score
+    ]);
+
+    const csvContent = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", `chef_stats_${dateFrom}_to_${dateTo}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   const renderFilters = () => (
-    <div style={{ display: "flex", gap: 16, marginBottom: 24, alignItems: "center" }}>
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <label style={{ fontSize: 12, color: COLORS.muted }}>From</label>
-        <input 
-          type="date" 
-          value={dateFrom} 
-          onChange={(e) => setDateFrom(e.target.value)}
-          style={{ 
-            background: COLORS.surface, 
-            border: `1px solid ${COLORS.border}`, 
-            color: COLORS.text, 
-            padding: "8px 12px", 
-            borderRadius: 6,
-            outline: "none"
-          }}
-        />
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+      <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <label style={{ fontSize: 12, color: COLORS.muted }}>From</label>
+          <input 
+            type="date" 
+            value={dateFrom} 
+            onChange={(e) => setDateFrom(e.target.value)}
+            style={{ 
+              background: COLORS.surface, 
+              border: `1px solid ${COLORS.border}`, 
+              color: COLORS.text, 
+              padding: "8px 12px", 
+              borderRadius: 6,
+              outline: "none"
+            }}
+          />
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <label style={{ fontSize: 12, color: COLORS.muted }}>To</label>
+          <input 
+            type="date" 
+            value={dateTo} 
+            onChange={(e) => setDateTo(e.target.value)}
+            style={{ 
+              background: COLORS.surface, 
+              border: `1px solid ${COLORS.border}`, 
+              color: COLORS.text, 
+              padding: "8px 12px", 
+              borderRadius: 6,
+              outline: "none"
+            }}
+          />
+        </div>
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <label style={{ fontSize: 12, color: COLORS.muted }}>To</label>
-        <input 
-          type="date" 
-          value={dateTo} 
-          onChange={(e) => setDateTo(e.target.value)}
-          style={{ 
-            background: COLORS.surface, 
-            border: `1px solid ${COLORS.border}`, 
-            color: COLORS.text, 
-            padding: "8px 12px", 
+      {view === "overview" && overviewData.length > 0 && (
+        <button 
+          onClick={exportToCSV}
+          style={{
+            background: COLORS.surface,
+            border: `1px solid ${COLORS.border}`,
+            color: COLORS.text,
+            padding: "8px 16px",
             borderRadius: 6,
-            outline: "none"
+            cursor: "pointer",
+            fontSize: 14,
+            fontWeight: 500
           }}
-        />
-      </div>
+        >
+          Export CSV
+        </button>
+      )}
     </div>
   );
 
@@ -140,15 +191,21 @@ export default function ChefStatsScreen() {
                 <ChevronRight size={20} color={COLORS.muted} />
               </div>
               
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16 }}>
                 <div>
-                  <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Plates Made</p>
+                  <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Plates</p>
                   <p style={{ fontSize: 18, fontWeight: 600, color: COLORS.accent, margin: 0 }}>{dept.total_plates}</p>
                 </div>
                 <div>
-                  <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Waste Rate</p>
+                  <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Waste</p>
                   <p style={{ fontSize: 18, fontWeight: 600, color: dept.waste_rate_pct > 10 ? COLORS.coral : COLORS.success, margin: 0 }}>
                     {dept.waste_rate_pct}%
+                  </p>
+                </div>
+                <div>
+                  <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Anomalies</p>
+                  <p style={{ fontSize: 18, fontWeight: 600, color: dept.unresolved_anomalies > 0 ? COLORS.coral : COLORS.success, margin: 0 }}>
+                    {dept.total_anomalies} <span style={{ fontSize: 12, fontWeight: 400, color: COLORS.muted }}>({dept.unresolved_anomalies} open)</span>
                   </p>
                 </div>
                 <div>
@@ -156,22 +213,19 @@ export default function ChefStatsScreen() {
                   <p style={{ fontSize: 16, fontWeight: 500, margin: 0 }}>{dept.total_items_issued}</p>
                 </div>
                 <div>
-                  <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Material Cost</p>
+                  <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Cost/Plate</p>
+                  <p style={{ fontSize: 16, fontWeight: 500, margin: 0 }}>₹{dept.cost_per_plate}</p>
+                </div>
+                <div>
+                  <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Total Cost</p>
                   <p style={{ fontSize: 16, fontWeight: 500, margin: 0 }}>₹{dept.estimated_cost}</p>
                 </div>
               </div>
 
               <div style={{ marginTop: 16, paddingTop: 16, borderTop: `1px solid ${COLORS.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <p style={{ fontSize: 12, margin: 0, color: COLORS.muted }}>Efficiency Score</p>
+                <p style={{ fontSize: 12, margin: 0, color: COLORS.muted }}>Average Daily Plates</p>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <div style={{ width: 100, height: 6, background: COLORS.border, borderRadius: 3, overflow: "hidden" }}>
-                    <div style={{ 
-                      height: "100%", 
-                      width: `${dept.efficiency_score}%`, 
-                      background: dept.efficiency_score > 80 ? COLORS.success : dept.efficiency_score > 50 ? COLORS.accent : COLORS.coral 
-                    }} />
-                  </div>
-                  <span style={{ fontSize: 12, fontWeight: 600 }}>{dept.efficiency_score}</span>
+                  <span style={{ fontSize: 12, fontWeight: 600 }}>{dept.avg_daily_plates}</span>
                 </div>
               </div>
             </Card>
@@ -182,8 +236,9 @@ export default function ChefStatsScreen() {
   };
 
   const renderDetail = () => {
-    if (loading || !detailData) return <p style={{ color: COLORS.muted, textAlign: "center", padding: 32 }}>Loading details…</p>;
+    if (loading) return <p style={{ color: COLORS.muted, textAlign: "center", padding: 32 }}>Loading details…</p>;
     if (error) return <ErrorMsg error={error} />;
+    if (!detailData) return null;
 
     const { department, summary, material_breakdown, daily_trend, indent_fulfillment, recent_indents } = detailData;
 
@@ -215,7 +270,7 @@ export default function ChefStatsScreen() {
         </div>
 
         {/* Top KPIs */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 20 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 20 }}>
           <Card>
             <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Total Plates Produced</p>
             <h2 style={{ fontSize: 24, color: COLORS.accent, margin: 0 }}>{summary.total_plates} <span style={{ fontSize: 12, color: COLORS.muted, fontWeight: 400 }}>plates</span></h2>
@@ -229,9 +284,21 @@ export default function ChefStatsScreen() {
             <p style={{ fontSize: 12, color: COLORS.muted, margin: "8px 0 0" }}>{summary.waste_rate_pct}% waste rate</p>
           </Card>
           <Card>
+            <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Anomalies</p>
+            <h2 style={{ fontSize: 24, color: summary.unresolved_anomalies > 0 ? COLORS.coral : COLORS.success, margin: 0 }}>
+              {summary.total_anomalies} <span style={{ fontSize: 12, color: COLORS.muted, fontWeight: 400 }}>detected</span>
+            </h2>
+            <p style={{ fontSize: 12, color: COLORS.muted, margin: "8px 0 0" }}>{summary.unresolved_anomalies} currently open</p>
+          </Card>
+          <Card>
             <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Material Cost</p>
             <h2 style={{ fontSize: 24, margin: 0 }}>₹{summary.estimated_cost}</h2>
             <p style={{ fontSize: 12, color: COLORS.muted, margin: "8px 0 0" }}>from {summary.total_items_issued} items issued</p>
+          </Card>
+          <Card>
+            <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Cost Per Plate</p>
+            <h2 style={{ fontSize: 24, margin: 0 }}>₹{summary.cost_per_plate}</h2>
+            <p style={{ fontSize: 12, color: COLORS.muted, margin: "8px 0 0" }}>average material cost</p>
           </Card>
           <Card>
             <p style={{ fontSize: 11, color: COLORS.muted, textTransform: "uppercase", margin: "0 0 4px" }}>Indent Fulfillment</p>
@@ -249,7 +316,7 @@ export default function ChefStatsScreen() {
           <Card>
             <h3 style={{ fontSize: 16, margin: "0 0 16px" }}>Daily Production vs Waste</h3>
             <div style={{ width: "100%", height: 300 }}>
-              <ResponsiveContainer>
+              <ResponsiveContainer minWidth={1} minHeight={1}>
                 <LineChart data={daily_trend}>
                   <CartesianGrid strokeDasharray="3 3" stroke={COLORS.border} vertical={false} />
                   <XAxis dataKey="date" stroke={COLORS.muted} fontSize={12} tickMargin={10} />
@@ -270,7 +337,7 @@ export default function ChefStatsScreen() {
           <Card>
             <h3 style={{ fontSize: 16, margin: "0 0 16px" }}>Material Requisitions vs Issues</h3>
             <div style={{ width: "100%", height: 300 }}>
-              <ResponsiveContainer>
+              <ResponsiveContainer minWidth={1} minHeight={1}>
                 <BarChart data={material_breakdown.slice(0, 10)}>
                   <CartesianGrid strokeDasharray="3 3" stroke={COLORS.border} vertical={false} />
                   <XAxis dataKey="name" stroke={COLORS.muted} fontSize={10} tickMargin={10} angle={-45} textAnchor="end" height={60} />

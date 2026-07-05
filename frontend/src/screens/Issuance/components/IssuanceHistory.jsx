@@ -284,15 +284,15 @@ export default function IssuanceHistory({ items, total, page, loading, error, on
                       <TH>Department</TH>
                       <TH>Type</TH>
                       <TH>Items Issued</TH>
-                      <TH>Issued Qty</TH>
+                      <TH>Total Cost</TH>
                       <TH>Source</TH>
                       <TH style={{ textAlign: "center" }}>Action</TH>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredItems.map((iss) => {
-                      const totalQty = (iss.items || []).reduce(
-                        (acc, it) => acc + (parseFloat(it.issued) || 0),
+                      const totalCost = (iss.items || []).reduce(
+                        (acc, it) => acc + (parseFloat(it.issued) || 0) * (parseFloat(it.unit_price) || 0),
                         0
                       );
                       const source = iss.scanned ? "scanned" : "manual";
@@ -355,8 +355,8 @@ export default function IssuanceHistory({ items, total, page, loading, error, on
                               )}
                             </div>
                           </td>
-                          <td style={{ padding: "12px 16px", fontSize: 13, fontWeight: 500, color: COLORS.text }}>
-                            {totalQty}
+                          <td style={{ padding: "12px 16px", fontSize: 13, fontWeight: 600, color: COLORS.text }}>
+                            ₹{totalCost.toFixed(2)}
                           </td>
                           <td style={{ padding: "12px 16px" }}>
                             <SourceBadge source={source} />

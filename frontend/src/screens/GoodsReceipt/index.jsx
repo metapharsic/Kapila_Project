@@ -466,7 +466,7 @@ export default function GoodsReceiptScreen() {
                         ? <span style={{ background: COLORS.accent + "22", color: COLORS.accent, padding: "2px 8px", borderRadius: 10, fontSize: 11 }}>{g.po_number}</span>
                         : <span style={{ color: COLORS.muted }}>—</span>}
                     </td>
-                    <td style={{ padding: "12px 16px", color: COLORS.muted }}>{g.date}</td>
+                    <td style={{ padding: "12px 16px", color: COLORS.muted }}>{new Date(g.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
                     <td style={{ padding: "12px 16px", color: COLORS.muted }}>{g.invoice_no || "—"}</td>
                     <td style={{ padding: "12px 16px", color: COLORS.accent, fontWeight: 600 }}>
                       ₹{parseFloat(g.total_amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}

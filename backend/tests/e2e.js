@@ -27,6 +27,8 @@ app.use("/api/issuances",       require("../routes/issuances"));
 app.use("/api/purchase-orders", require("../routes/purchaseOrders"));
 app.use("/api/grn",             require("../routes/grn"));
 app.use("/api/dashboard",  require("../routes/dashboard"));
+app.use("/api/notifications", require("../routes/notificationRoutes"));
+app.use("/api/approvals",   require("../routes/approvalRoutes"));
 app.use(errorHandler);
 
 const PORT = 3005;
@@ -70,6 +72,11 @@ async function runTests() {
   server = app.listen(PORT);
 
   // Clean up existing test database entries to prevent conflicts
+  await db("approval_requests").del();
+  await db("approval_rules").del();
+  await db("notifications").del();
+  await db("audit_items").del();
+  await db("audit_sessions").del();
   await db("stock_adjustments").del();
   await db("stock").del();
   await db("goods_receipt_items").del();
@@ -310,7 +317,7 @@ async function runTests() {
     if (availStockRes.status !== 200 || !availStockRes.body.success) {
       throw new Error(`Failed to check stock availability: ${JSON.stringify(availStockRes.body)}`);
     }
-    const riceAvail = availStockRes.body.data["premium basmati rice"] || 0;
+    const riceAvail = availStockRes.body.data["premium basmati rice"]?.available || 0;
     console.log(`✅ Stock check: Premium Basmati Rice available qty = ${riceAvail}`);
 
     // 4. Create an indent
@@ -344,7 +351,7 @@ async function runTests() {
 
     // 6. Verify stock depletion
     const postAvailRes = await request("GET", "/api/stock/available?names=Premium%20Basmati%20Rice");
-    const postRiceAvail = postAvailRes.body.data["premium basmati rice"] || 0;
+    const postRiceAvail = postAvailRes.body.data["premium basmati rice"]?.available || 0;
     if (riceAvail - postRiceAvail !== 10) {
       throw new Error(`FIFO stock deduction failed. Expected remaining: ${riceAvail - 10}, found: ${postRiceAvail}`);
     }
@@ -363,6 +370,93 @@ async function runTests() {
       throw new Error("Over-issuing stock should have failed but succeeded!");
     }
     console.log(`✅ Verified over-issuance failed as expected: ${overIssueRes.body.error}`);
+
+    // ----------------------------------------------------
+    // TEST 8: Approval Matrix & Notifications System
+    // ----------------------------------------------------
+    console.log("\n--- TEST 8: Approval Matrix & Notifications ---");
+    
+    // Seed an approval rule for POs requiring Admin role
+    const adminRole = await db("roles").where("key", "admin").first();
+    if (!adminRole) {
+      throw new Error("Admin role not found in database to seed rules.");
+    }
+    
+    const [rule] = await db("approval_rules").insert({
+      module: "purchase_orders",
+      min_amount: 0.00,
+      max_amount: null,
+      role_id: adminRole.id,
+      sequence: 1
+    }).returning("*");
+    console.log(`✅ Seeded approval rule for POs (ID: ${rule.id})`);
+
+    // Create a pending PO
+    const supplier = await db("suppliers").first();
+    if (!supplier) {
+      throw new Error("Supplier not found in database.");
+    }
+
+    const poRes = await request("POST", "/api/purchase-orders", {
+      supplier_id: supplier.id,
+      date: new Date().toISOString().slice(0, 10),
+      status: "Pending",
+      notes: "E2E Test PO for approval matrix",
+      items: [
+        { name: "Premium Basmati Rice", qty: 10, unit: "kg", unit_price: 150, item_code: "KPL-101" }
+      ]
+    });
+    if (poRes.status !== 201 || !poRes.body.success) {
+      throw new Error(`Failed to create pending PO: ${JSON.stringify(poRes.body)}`);
+    }
+    const poIdApproval = poRes.body.data.id;
+    console.log(`✅ Created Pending PO (ID: ${poIdApproval})`);
+
+    // Verify approval pending notification created
+    const notifRes = await request("GET", "/api/notifications");
+    if (notifRes.status !== 200 || !notifRes.body.success) {
+      throw new Error(`Failed to list notifications: ${JSON.stringify(notifRes.body)}`);
+    }
+    const approvalNotif = notifRes.body.data.find(n => n.type === "approval_pending");
+    if (!approvalNotif) {
+      throw new Error("Expected notification for pending approval, but none was found.");
+    }
+    console.log(`✅ Verified approval pending notification created: "${approvalNotif.title}"`);
+
+    // Verify pending approval request exists in queue
+    const pendingRes = await request("GET", "/api/approvals/pending");
+    if (pendingRes.status !== 200 || !pendingRes.body.success) {
+      throw new Error(`Failed to list pending approvals: ${JSON.stringify(pendingRes.body)}`);
+    }
+    const approvalReq = pendingRes.body.data.find(r => r.module === "purchase_orders" && r.resource_id === poIdApproval);
+    if (!approvalReq) {
+      throw new Error("Expected pending approval request, but none was found.");
+    }
+    console.log(`✅ Verified pending approval request exists in queue (ID: ${approvalReq.id})`);
+
+    // Approve the request
+    const approveActionRes = await request("POST", `/api/approvals/${approvalReq.id}/approve`, {
+      notes: "Approved in E2E integration test"
+    });
+    if (approveActionRes.status !== 200 || !approveActionRes.body.success) {
+      throw new Error(`Failed to approve request: ${JSON.stringify(approveActionRes.body)}`);
+    }
+    console.log("✅ Approved the request via POST /api/approvals/:id/approve");
+
+    // Verify PO status updated to 'Approved'
+    const updatedPo = await db("purchase_orders").where("id", poIdApproval).first();
+    if (updatedPo.status !== "Approved") {
+      throw new Error(`Expected PO status to be 'Approved', found: ${updatedPo.status}`);
+    }
+    console.log("✅ Verified PO status updated to 'Approved' in database.");
+
+    // Verify success action notification was triggered
+    const postNotifRes = await request("GET", "/api/notifications");
+    const actionNotif = postNotifRes.body.data.find(n => n.type === "approval_action" && n.severity === "success");
+    if (!actionNotif) {
+      throw new Error("Expected success notification for approval action, but none was found.");
+    }
+    console.log(`✅ Verified action notification created: "${actionNotif.title}" - ${actionNotif.message}`);
 
     console.log("\n🎉 ALL E2E INTEGRATION TESTS PASSED SUCCESSFULLY! 🎉");
     cleanupAndExit(0);

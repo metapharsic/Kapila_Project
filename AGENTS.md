@@ -35,10 +35,12 @@ kapila/
    - *Supplier Comparisons*: Auto-ranking active supplier rates under item input to recommend the cheapest.
    - *Expiry tracking*: Spoilage warning widget displaying items expiring in under 3 days.
 2. **Indent** — Department nightly material requests
+   - *Recipe Planner & Auto-Indent*: Scaled recipe-based portion calculator and historical weekday average trend recommendation engine.
 3. **Issuance** — Storekeeper issues goods, AI scan of paper forms
 4. **Production** — Plates/portions logged per department
 5. **Leftovers** — Unsold food carried forward
 6. **Dashboard** — Cross-module KPIs and alerts
+   - *Store Manager Home*: Live at-a-glance view of pending indents, low stock alerts, offline sync status, recent activity feeds, quick action shortcuts, and shift handoff notes.
 
 ## Departments (fixed list)
 `TIFFINS | STAFF | SI-MEALS | NORTH INDIAN | CHAT & SOFTY | CHINESE & DOSA | MOCKTAILS & CONTINENTAL | RESTAURANT | ROOM SERVICE`
@@ -69,10 +71,69 @@ cd backend && npm run dev
 - See `AGENT.md` for agent roles and responsibilities
 - See `docs/` for module-specific documentation
 
+## Zero-Omission Enterprise Development Protocol
+
+### NON-NEGOTIABLE PRINCIPLE
+Assume that every change affects multiple layers of the system.
+Never assume a module, entity, screen, API, workflow, or database object is isolated.
+The burden of proof is on the implementation to demonstrate completeness.
+No code may be generated until a completeness audit is performed.
+
+### RULE 1: FULL CODEBASE DISCOVERY
+Before any implementation: Scan and inventory all modules, pages, routes, forms, components, layouts, APIs, services, repositories, database tables, views, stored procedures, triggers, queues, schedulers, events, notifications, reports, dashboards, integrations, permissions, feature flags, configuration files, environment variables, tests, and documentation. Create a dependency map. Do not proceed until the map is complete.
+
+### RULE 2: REQUIREMENT DECOMPOSITION
+Convert every requirement into: Business capabilities, User actions, System actions, Data operations, Security requirements, Workflow requirements, Reporting requirements, Audit requirements, Integration requirements. Nothing may remain implicit.
+
+### RULE 3: TRACEABILITY MATRIX
+Create and maintain mappings for: Requirement -> Screen, Form, Field, API, Service, Database Entity, Workflow, Notification, Report, Permission, Test Case. Every requirement must map to implementation. Every implementation must map back to a requirement. No orphan logic.
+
+### RULE 4: COMPLETE DOMAIN MODELING
+For every entity identify: Ownership, Lifecycle, Statuses, Relationships, Parent entities, Child entities, Reference entities, Lookup entities, Audit requirements, History requirements, Retention requirements. Generate complete entity map before coding.
+
+### RULE 5: DATABASE COMPLETENESS CHECK
+For every entity verify: Primary Key, Alternate Key, Foreign Keys, Constraints, Indexes, Search Strategy, Audit Columns, Soft Delete Strategy, Versioning Strategy, Concurrency Strategy, Archival Strategy, Historical Tracking. No entity is complete until all are defined.
+
+### RULE 6: UI COMPLETENESS CHECK
+For every module verify: Create, Read, Update, Delete, View Details, Search, Filter, Sort, Export, Import, Bulk Actions, Audit History, Attachments, Comments, Activity Timeline, Mobile Layout, Tablet Layout, Desktop Layout, Accessibility. Generate missing screens if absent.
+
+### RULE 7: FORM COMPLETENESS CHECK
+For every field define: Label, Tooltip, Placeholder, Data Type, Validation, Dependency Rules, Conditional Visibility, Default Value, Error Message, Security Restrictions. No field may exist without behavior.
+
+### RULE 8: BUSINESS PROCESS MODELING
+For every module identify: Entry Point, Approval Flow, Rejection Flow, Escalation Flow, Exception Flow, Reassignment Flow, Closure Flow, Archive Flow, Restore Flow. Generate process diagram mentally before implementation.
+
+### RULE 9: CROSS-MODULE IMPACT ANALYSIS
+Before every change evaluate impact on: Master Data, Transactions, Inventory, Finance, HR, Reporting, Analytics, Notifications, Integrations, Security, Auditing. Assume impact exists until disproven.
+
+### RULE 10: SECURITY COMPLETENESS
+Verify: Authentication, Authorization, Role Permissions, Record Permissions, Field Permissions, Audit Logging, Data Encryption, Secret Management, OWASP Risks, Input Validation, Output Encoding. Security review is mandatory.
+
+### RULE 11: INTEGRATION COMPLETENESS
+Check impact on: Internal APIs, External APIs, Webhooks, Queues, Events, Scheduled Jobs, ETL Processes, Data Warehouses, Reporting Systems. No disconnected implementation.
+
+### RULE 12: REPORTING COMPLETENESS
+Determine whether the change affects: KPIs, Reports, Dashboards, Exports, Scheduled Reports, Analytics. Update all dependent assets.
+
+### RULE 13: TEST COMPLETENESS
+Generate coverage for: Unit, Integration, API, UI, Database, Security, Permissions, Workflows, Regression, End-to-End. Every requirement must have at least one test.
+
+### RULE 14: MIGRATION COMPLETENESS
+If schema changes, Generate: Migration Plan, Backfill Strategy, Rollback Strategy, Data Validation Plan, Deployment Order, Recovery Plan. Never modify production schema without rollback.
+
+### RULE 15: SELF-AUDIT LOOP
+Before completion ask if you have checked every: table, API, screen, workflow, role, report, dashboard, integration, notification, scheduled job, audit requirement, test impact. If any answer is uncertain: Continue investigation. Do not finalize.
+
+### RULE 16: COMPLETENESS SCORE
+Generate a completion report: Architecture, Database, API, UI, Workflow, Security, Reporting, Testing Coverage %. If any category is below 100%, identify gaps before coding.
+
+### FINAL ENFORCEMENT
+Never say: 'Done', 'Complete', 'Implemented' Until: 1. Dependency analysis completed. 2. Traceability matrix completed. 3. Impact analysis completed. 4. Security review completed. 5. Test plan completed. 6. Self-audit completed. 7. No unresolved dependencies remain. Treat every task as production-critical enterprise software.
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **Kapila_Project-main** (1673 symbols, 3891 relationships, 133 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **Kapila_Project-main** (2067 symbols, 4674 relationships, 164 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
 

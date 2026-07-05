@@ -18,8 +18,10 @@ async function list(req, res, next) {
     const [{ count }] = await countQuery.count("id as count");
 
     const rows = await db("audit_sessions")
+      .leftJoin("departments", "audit_sessions.department_id", "departments.id")
       .select(
         "audit_sessions.*",
+        "departments.name as department_name",
         db("audit_items")
           .count("id")
           .whereRaw("audit_session_id = audit_sessions.id")
@@ -111,7 +113,11 @@ async function create(req, res, next) {
       if (fs.existsSync(jsonPath)) {
         const mapping = JSON.parse(fs.readFileSync(jsonPath, "utf-8"));
         const deptItemNames = mapping[dept.name] || [];
-        stockQuery.whereIn(db.raw("LOWER(name)"), deptItemNames.map((n) => n.toLowerCase()));
+        if (deptItemNames.length > 0) {
+          stockQuery.whereIn(db.raw("LOWER(name)"), deptItemNames.map((n) => n.toLowerCase()));
+        } else {
+          stockQuery.whereRaw("1 = 0");
+        }
       } else {
         stockQuery.whereRaw("1 = 0");
       }
@@ -173,7 +179,11 @@ async function create(req, res, next) {
 // GET /api/audits/:id
 async function getOne(req, res, next) {
   try {
-    const session = await db("audit_sessions").where("id", req.params.id).first();
+    const session = await db("audit_sessions")
+      .leftJoin("departments", "audit_sessions.department_id", "departments.id")
+      .select("audit_sessions.*", "departments.name as department_name")
+      .where("audit_sessions.id", req.params.id)
+      .first();
     if (!session) {
       return res.status(404).json({ success: false, error: "Audit session not found" });
     }

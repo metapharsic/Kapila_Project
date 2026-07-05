@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import Section from "../../components/Section";
+import SmartIndentTab from "./components/SmartIndentTab";
 import Card from "../../components/Card";
 import Btn from "../../components/Btn";
 import Input from "../../components/Input";
@@ -7,13 +8,22 @@ import Select from "../../components/Select";
 import Pagination from "../../components/Pagination";
 import SearchBar from "../../components/SearchBar";
 import ErrorMsg from "../../components/ErrorMsg";
-import { COLORS } from "../../styles/colors";
+import { COLORS, UNITS } from "../../styles/colors";
 import { usePaginatedApi } from "../../hooks/useApi";
 import * as api from "../../api";
 import { useAppContext } from "../../context/AppContext";
 import { useAuth } from "../../context/AuthContext";
 import { useLocalSpeech } from "../../hooks/useLocalSpeech";
+import { getConversionMultiplier } from "../../utils/units";
 import { Plus, Zap, Mic, History, Trash2, Printer, Search, Inbox, ChevronDown, ChevronUp, Camera } from "lucide-react";
+
+// Guaranteed-unique row id. Date.now()+Math.random() collides because the large
+// millisecond value truncates Math.random()'s fraction to ~2 decimals.
+let _uidCounter = 0;
+const uid = () =>
+  (typeof crypto !== "undefined" && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : `row-${Date.now()}-${_uidCounter++}`;
 
 const WhatsAppIcon = ({ size = 15 }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" style={{ display: "inline-block", verticalAlign: "middle" }}>
@@ -81,7 +91,7 @@ function ItemNameCombobox({ value, dept, deptItems, deptJsonItems = [], stocks =
   const filtered = (() => {
     if (!dept) return [];
     const q = String(query).trim().toLowerCase();
-    const deptSet = new Set((deptJsonItems || []).map(n => String(n).toLowerCase()));
+    const deptSet = new Set((deptJsonItems || []).map(n => (typeof n === "string" ? n : n?.name || "").toLowerCase()));
     const matching = (deptItems || []).filter(name => !q || String(name).toLowerCase().includes(q));
     // Dept items to top
     const deptMatches = matching.filter(n => deptSet.has(String(n).toLowerCase()));
@@ -121,7 +131,7 @@ function ItemNameCombobox({ value, dept, deptItems, deptJsonItems = [], stocks =
     setOpen(false);
   };
 
-  const deptSet = new Set((deptJsonItems || []).map(n => String(n).toLowerCase()));
+  const deptSet = new Set((deptJsonItems || []).map(n => (typeof n === "string" ? n : n?.name || "").toLowerCase()));
 
   return (
     <div className="item-combobox-wrap" ref={wrapRef}>
@@ -172,11 +182,42 @@ function ItemNameCombobox({ value, dept, deptItems, deptJsonItems = [], stocks =
   );
 }
 
+// A name/item_code can span multiple stock batches (opening-stock import,
+// re-stock at a new price, etc). `.find()` grabs whichever batch happens
+// first — often a stale ₹0 opening-stock row — so cost silently stays 0
+// even after picking the right item. Prefer an active (remaining>0) batch
+// with a real price; fall back to any batch with a real price.
+function getItemRate(stocks, item) {
+  const cleanName = (item.name || "").toLowerCase().trim();
+  const matches = stocks.filter(s => s.item_code === item.item_code || s.name.toLowerCase().trim() === cleanName);
+  if (!matches.length) return parseFloat(item.scannedPrice) || 0; // unmatched — fall back to OCR-read price
+  const withPrice = matches.filter(s => parseFloat(s.price) > 0);
+  const pool = withPrice.length ? withPrice : matches;
+  const active = pool.find(s => parseFloat(s.remaining) > 0);
+  const stockRow = active || pool[0];
+  return parseFloat(stockRow.price) || parseFloat(item.scannedPrice) || 0;
+}
+
+// Rate is priced per the STOCK's unit (e.g. ₹/kg), but the indent line can be
+// in a different unit (e.g. 500 g) — multiplying qty×rate directly gave a
+// 1000x-inflated cost. Convert qty into the rate's unit before multiplying.
+function getLineCost(stocks, item) {
+  const cleanName = (item.name || "").toLowerCase().trim();
+  const matches = stocks.filter(s => s.item_code === item.item_code || s.name.toLowerCase().trim() === cleanName);
+  const rate = getItemRate(stocks, item);
+  const qty = parseFloat(item.qty) || 0;
+  if (!matches.length) return rate * qty; // unmatched — scanned price already assumed same unit as scanned qty
+  const stockUnit = matches[0].unit;
+  const mult = getConversionMultiplier(item.unit, stockUnit);
+  const normQty = mult !== null ? qty * mult : qty; // unknown conversion — leave qty as-is rather than block
+  return rate * normQty;
+}
 
 export default function IndentScreen() {
-  const { stockNames, stocks = [], indentPreFill, setIndentPreFill, setCurrentScreen } = useAppContext();
-  const { roles } = useAuth();
-  const isChef = roles.some((r) => r.key === "chef");
+  const { stockNames, stocks = [], indentPreFill, setIndentPreFill, indentSmartPreFill, setIndentSmartPreFill, setCurrentScreen } = useAppContext();
+  const { roles, hasPermission } = useAuth();
+  const isChef         = roles.some((r) => r.key === "chef");
+  const isStoreManager = roles.some((r) => r.key === "store_manager");
   const [deptsList, setDeptsList] = useState([]);
   const [deptItemsMap, setDeptItemsMap] = useState({});
   const [deptLeftovers, setDeptLeftovers] = useState([]);
@@ -185,13 +226,39 @@ export default function IndentScreen() {
   // Local speech-to-text (Whisper Tiny — no Google, no internet)
   const { listening, statusMsg: speechStatus, startRecording, stopRecording } = useLocalSpeech();
   
-  const [form, setForm] = useState({ dept: "", date: today(), indent_type: "routine", items: [{ id: Date.now(), name: "", qty: "", unit: "kg", item_code: "", notes: "" }] });
+  const [form, setForm] = useState({ dept: "", date: today(), indent_type: "routine", items: [{ id: uid(), name: "", qty: "", unit: "kg", item_code: "", notes: "" }] });
   const [activeRowIdx, setActiveRowIdx] = useState(0);
+  const [activeTab, setActiveTab] = useState("manual");
   const [isHistoryExpanded, setIsHistoryExpanded] = useState(true);
   const [msg, setMsg]   = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [loadingScan, setLoadingScan] = useState(false);
+  const [scanProgress, setScanProgress] = useState(0);   // 0-100 buffering %
+  const [scanStage, setScanStage] = useState("");        // human stage label
+  const scanTimerRef = useRef(null);
   const fileInputRef = useRef(null);
+
+  // Gemini gives no real progress stream, so ease a smooth bar toward ~92% while
+  // the request is in flight, then snap to 100% on completion.
+  const startScanProgress = () => {
+    clearInterval(scanTimerRef.current);
+    let p = 6;
+    setScanProgress(p);
+    setScanStage("Uploading slip…");
+    scanTimerRef.current = setInterval(() => {
+      const step = Math.max(0.6, (92 - p) * 0.08); // ease-out toward 92
+      p = Math.min(92, p + step);
+      setScanProgress(Math.round(p));
+      if (p >= 60) setScanStage("Matching items to stock…");
+      else if (p >= 28) setScanStage("Reading text…");
+    }, 220);
+  };
+  const finishScanProgress = (ok = true) => {
+    clearInterval(scanTimerRef.current);
+    setScanProgress(100);
+    setScanStage(ok ? "Done ✓" : "Failed");
+    setTimeout(() => { setScanProgress(0); setScanStage(""); }, 700);
+  };
   const { items, total, page, loading, error, fetch } = usePaginatedApi(api.indents.list);
 
   const [showModal, setShowModal] = useState(false);
@@ -224,21 +291,28 @@ export default function IndentScreen() {
   // ALL unique stock items — used by combobox search and multi-select modal
   const allStockNames = uniqueStockItems.map(s => s.name);
 
-  // Unify the whole stock master: all items available for all departments
+  // Normalise a dept item entry — supports legacy plain string and new { name, unit } format
+  const getDeptItemName = (entry) => (typeof entry === "string" ? entry : entry.name);
+  const getDeptItemUnit = (entry) => (typeof entry === "string" ? null : entry.unit);
+
+  // Strict mapping: only items mapped to the selected department in department_items.json
   const getFilteredStockItems = () => {
-    return uniqueStockItems;
+    if (!form.dept) return [];
+    const deptItemsArr = deptItemsMap[form.dept] || deptItemsMap[form.dept.toUpperCase()] || [];
+    const allowed = new Set(deptItemsArr.map(e => getDeptItemName(e).toLowerCase()));
+    return uniqueStockItems.filter(s => allowed.has(s.name.toLowerCase()));
   };
 
-  const filteredStockItems = getFilteredStockItems(); 
-  const filteredStockNames = filteredStockItems.map(s => s.name); 
+  const filteredStockItems = getFilteredStockItems();
+  const filteredStockNames = filteredStockItems.map(s => s.name);
 
-  // Get department items from JSON (plain strings) — used ONLY for Quick Add suggestion chips
+  // Get department items — used for Quick Add suggestion chips
   const deptJsonItems = form.dept
     ? (deptItemsMap[form.dept] || deptItemsMap[form.dept.toUpperCase()] || [])
     : [];
 
-  // Quick-add suggestion chips: first 5 items from the JSON for the selected dept
-  const suggestedChips = deptJsonItems.slice(0, 5);
+  // Quick-add suggestion chips: first 8 items for the selected dept
+  const suggestedChips = deptJsonItems.slice(0, 8);
 
   const load = (overrides = {}) =>
     fetch({ limit: LIMIT, sort: "created_at", order: "desc", status: statusFilter, ...overrides });
@@ -265,9 +339,11 @@ export default function IndentScreen() {
   };
 
   // Load and Restore from localStorage
+  useEffect(() => () => clearInterval(scanTimerRef.current), []); // clear scan timer on unmount
+
   useEffect(() => {
     load();
-    
+
     const savedDraft = localStorage.getItem("kapila_indent_draft");
     if (savedDraft) {
       try {
@@ -327,14 +403,29 @@ export default function IndentScreen() {
     }
   }, [form]);
 
+  // When Production Planner sends a smart pre-fill, switch to Smart tab.
+  // SmartIndentTab reads from localStorage (draft key) which ProductionPlanner already wrote.
+  useEffect(() => {
+    if (!indentSmartPreFill) return;
+    setForm((f) => ({
+      ...f,
+      dept: indentSmartPreFill.dept,
+      date: indentSmartPreFill.date || f.date,
+    }));
+    setActiveTab("smart");
+    setIndentSmartPreFill(null);
+    setMsg("Production plans loaded into Smart Indent ✓");
+    setTimeout(() => setMsg(""), 3500);
+  }, [indentSmartPreFill]);
+
   const handleDeptChange = (e) => {
     const val = e.target.value;
-    setForm((f) => ({ ...f, dept: val, items: [{ id: Date.now(), name: "", qty: "", unit: "kg", item_code: "", notes: "" }] }));
+    setForm((f) => ({ ...f, dept: val, items: [{ id: uid(), name: "", qty: "", unit: "kg", item_code: "", notes: "" }] }));
     loadLeftovers(val);
   };
 
   const addRow = () => {
-    setForm((f) => ({ ...f, items: [...f.items, { id: Date.now() + Math.random(), name: "", qty: "", unit: "kg", item_code: "", notes: "" }] }));
+    setForm((f) => ({ ...f, items: [...f.items, { id: uid(), name: "", qty: "", unit: "kg", item_code: "", notes: "" }] }));
     setActiveRowIdx(form.items.length); // Focus on the new row
   };
   const removeRow = (idx) => setForm((f) => ({ ...f, items: f.items.filter((_, i) => i !== idx) }));
@@ -343,22 +434,20 @@ export default function IndentScreen() {
     setActiveRowIdx(0);
   };
 
-  // Add a suggestion chip (plain string name from dept JSON)
-  const addSuggestionChip = (itemName) => {
+  // Add a suggestion chip — accepts { name, unit } object or plain string
+  const addSuggestionChip = (entry) => {
+    const itemName = getDeptItemName(entry);
+    const hintUnit = getDeptItemUnit(entry);
     setForm(prev => {
       const exists = prev.items.some(it => it.name.toLowerCase() === itemName.toLowerCase());
-      if (exists) {
-        console.warn(`Item "${itemName}" already in list`);
-        return prev;
-      }
-      // Try to find matching stock for code/unit, else use defaults
+      if (exists) return prev;
       const stockMatch = stocks.find(s => s.name.toLowerCase() === itemName.toLowerCase());
       const baseItems = (prev.items.length === 1 && !prev.items[0].name) ? [] : prev.items;
       const newRow = {
-        id: Date.now() + Math.random(),
+        id: uid(),
         name: itemName,
         qty: "",
-        unit: stockMatch?.unit || "kg",
+        unit: stockMatch?.unit || hintUnit || "kg",
         item_code: stockMatch?.item_code || "",
         notes: ""
       };
@@ -370,6 +459,16 @@ export default function IndentScreen() {
   // Select an item from the combobox dropdown
   const selectComboItem = (idx, itemName) => {
     const stockMatch = stocks.find(s => s.name.toLowerCase() === itemName.toLowerCase());
+    const scannedRow = form.items[idx];
+
+    // Row came from a scan and wasn't a confident match (fuzzy/none) — the store
+    // manager just corrected it, so teach the mapping. Next scan of this exact
+    // OCR spelling auto-matches, no correction needed again.
+    if (stockMatch && scannedRow?.scannedName && scannedRow.matchVia !== "alias" && scannedRow.matchVia !== "exact"
+        && scannedRow.scannedName.toLowerCase() !== itemName.toLowerCase()) {
+      api.stock.createAlias(scannedRow.scannedName, stockMatch.item_code).catch(() => {});
+    }
+
     setForm(f => {
       const newItems = f.items.map((it, i) => {
         if (i !== idx) return it;
@@ -378,6 +477,8 @@ export default function IndentScreen() {
           name: itemName,
           unit: stockMatch?.unit || it.unit || "kg",
           item_code: stockMatch?.item_code || it.item_code || "",
+          matchVia: stockMatch ? "corrected" : it.matchVia,
+          suggestedName: null,
         };
       });
       return { ...f, items: newItems };
@@ -391,10 +492,12 @@ export default function IndentScreen() {
       setForm(prev => {
         const baseItems = (prev.items.length === 1 && !prev.items[0].name) ? [] : prev.items;
         const newRows = toAdd.map(s => ({
+          id: uid(),
           name: s.name,
           qty: "",
           unit: s.unit,
-          item_code: s.item_code
+          item_code: s.item_code,
+          notes: "",
         }));
         return { ...prev, items: [...baseItems, ...newRows] };
       });
@@ -416,6 +519,18 @@ export default function IndentScreen() {
             updated.unit = matched.unit;
             updated.item_code = matched.item_code;
             fetchStockLevels([matched.name]);
+          }
+        }
+        if (field === "unit") {
+          const oldUnit = it.unit;
+          const newUnit = val;
+          const currentQty = parseFloat(it.qty);
+          if (!isNaN(currentQty) && oldUnit && newUnit) {
+            const mult = getConversionMultiplier(oldUnit, newUnit, it.name);
+            if (mult !== null) {
+              const newQty = currentQty * mult;
+              updated.qty = (Math.round(newQty * 1000) / 1000).toString();
+            }
           }
         }
         return updated;
@@ -455,49 +570,42 @@ export default function IndentScreen() {
   };
 
   const smartAutofill = async () => {
-    if (!form.dept) return;
+    if (!form.dept) {
+      setMsg("Please select a department first");
+      setTimeout(() => setMsg(""), 2000);
+      return;
+    }
+    setMsg("Fetching smart template...");
     try {
-      const res = await api.indents.list({ dept: form.dept, limit: 10 });
-      if (res.success && res.data.length > 0) {
-        const lastIndents = res.data.slice(0, 3);
-        const itemTotals = {};
-        const itemCounts = {};
-        const itemMeta = {};
+      const res = await api.indents.recommendations({ dept: form.dept, date: form.date, weeks: 4 });
+      if (res.success && res.data && res.data.length > 0) {
+        const templateItems = res.data
+          .filter(r => r.avg_qty > 0)
+          .map(r => ({
+            id: uid(),
+            name: r.name,
+            qty: r.avg_qty.toString(),
+            unit: r.unit || "kg",
+            item_code: r.item_code || "KPL-NEW",
+            notes: ""
+          }));
 
-        lastIndents.forEach(ind => {
-          (ind.items || []).forEach(it => {
-            const key = it.name.toLowerCase();
-            itemTotals[key] = (itemTotals[key] || 0) + parseFloat(it.qty || 0);
-            itemCounts[key] = (itemCounts[key] || 0) + 1;
-            itemMeta[key] = { name: it.name, unit: it.unit, item_code: it.item_code };
-          });
-        });
-
-        const autofilledItems = Object.keys(itemTotals).map(key => {
-          const avgQty = Math.round((itemTotals[key] / itemCounts[key]) * 10) / 10;
-          return {
-            name: itemMeta[key].name,
-            qty: avgQty.toString(),
-            unit: itemMeta[key].unit,
-            item_code: itemMeta[key].item_code
-          };
-        });
-
-        if (autofilledItems.length > 0) {
-          setForm(f => ({ ...f, items: autofilledItems }));
-          fetchStockLevels(autofilledItems.map(it => it.name));
-          setMsg("Autofilled from history ✓");
-          setTimeout(() => setMsg(""), 2500);
+        if (templateItems.length > 0) {
+          setForm(f => ({ ...f, items: templateItems }));
+          fetchStockLevels(templateItems.map(it => it.name));
+          setMsg(`Smart template autofilled with ${templateItems.length} items ✓`);
+          setTimeout(() => setMsg(""), 3000);
         } else {
-          setMsg("No history for department");
-          setTimeout(() => setMsg(""), 2000);
+          setMsg("No typical items found for this department on this weekday.");
+          setTimeout(() => setMsg(""), 3000);
         }
       } else {
-        setMsg("No history found");
-        setTimeout(() => setMsg(""), 2000);
+        setMsg("No history found to generate a template.");
+        setTimeout(() => setMsg(""), 3000);
       }
     } catch (err) {
       setMsg("Autofill failed: " + err.message);
+      setTimeout(() => setMsg(""), 3000);
     }
   };
 
@@ -512,7 +620,8 @@ export default function IndentScreen() {
     if (!file) return;
 
     setLoadingScan(true);
-    setMsg("Uploading and scanning slip...");
+    setMsg("");
+    startScanProgress();
 
     const reader = new FileReader();
     reader.onload = async () => {
@@ -531,13 +640,18 @@ export default function IndentScreen() {
           }
 
           const parsedItems = (parsed.items || []).map(it => ({
-            id: Date.now() + Math.random(),
+            id: uid(),
             name: it.name.toUpperCase(),
             qty: (it.qty != null ? it.qty : "").toString(),
             unit: it.unit || "pcs",
             item_code: it.item_code || "KPL-NEW",
             notes: "",
             qtyMissing: it.qty == null,
+            scannedName: it.scanned_name || it.name,   // exact OCR text — used to teach an alias if corrected
+            matchVia: it.match_via || null,             // "alias" | "exact" | "fuzzy" | null
+            suggestedName: it.suggested_name || null,
+            scannedPrice: it.scanned_price || null,     // OCR-read price — used when item has no stock match
+            confidence: it.confidence !== undefined ? it.confidence : 1.0,
           }));
 
           if (parsedItems.length > 0) {
@@ -562,10 +676,17 @@ export default function IndentScreen() {
       } catch (err) {
         setMsg("Scan failed: " + err.message);
       } finally {
+        finishScanProgress(true);
         setLoadingScan(false);
         e.target.value = null;
         setTimeout(() => setMsg(""), 4000);
       }
+    };
+    reader.onerror = () => {
+      finishScanProgress(false);
+      setLoadingScan(false);
+      setMsg("Error reading file.");
+      setTimeout(() => setMsg(""), 4000);
     };
     reader.readAsDataURL(file);
   };
@@ -590,148 +711,33 @@ export default function IndentScreen() {
     }
   };
 
-  const parseVoiceInput = (text) => {
-    const normalized = text.toLowerCase()
-      .replace(/\bone\b/g, "1")
-      .replace(/\btwo\b/g, "2")
-      .replace(/\bthree\b/g, "3")
-      .replace(/\bfour\b/g, "4")
-      .replace(/\bfive\b/g, "5")
-      .replace(/\bsix\b/g, "6")
-      .replace(/\bseven\b/g, "7")
-      .replace(/\beight\b/g, "8")
-      .replace(/\bnine\b/g, "9")
-      .replace(/\bten\b/g, "10");
-
-    // Replace commas, "and", and punctuation with spaces for robust tokenization
-    const cleanText = normalized
-      .replace(/,|\band\b/g, " ")
-      .replace(/[.\/#!$%\^&\*;:{}=\-_`~()]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-
-    // Match either number (with optional units) or text sequences
-    const tokenRegex = /[a-z]+(?:\s+[a-z]+)*|\d+(?:\.\d+)?(?:\s*(?:packets|packet|litres|litre|bundles|bundle|boxes|box|bottles|bottle|kgs|kg|pcs|l\b))?/gi;
-    const rawTokens = cleanText.match(tokenRegex) || [];
-
-    const parsedTokens = rawTokens.map(token => {
-      if (/^\d/.test(token)) {
-        const match = token.match(/^(\d+(?:\.\d+)?)\s*(.*)$/i);
-        return {
-          type: "number",
-          qty: match[1],
-          unit: match[2]?.trim().toLowerCase() || null
-        };
-      } else {
-        return {
-          type: "text",
-          text: token.trim()
-        };
-      }
-    });
-
-    // Merge consecutive text tokens
-    const mergedTokens = [];
-    for (let j = 0; j < parsedTokens.length; j++) {
-      const current = parsedTokens[j];
-      if (current.type === "text") {
-        if (mergedTokens.length > 0 && mergedTokens[mergedTokens.length - 1].type === "text") {
-          mergedTokens[mergedTokens.length - 1].text += " " + current.text;
-        } else {
-          mergedTokens.push(current);
-        }
-      } else {
-        mergedTokens.push(current);
-      }
-    }
-
-    const normalizeUnit = (unit) => {
-      if (!unit) return "kg";
-      const u = unit.toLowerCase();
-      if (u === "kg" || u === "kgs") return "kg";
-      if (u === "g") return "g";
-      if (u === "l" || u === "litre" || u === "litres") return "L";
-      if (u === "ml") return "ml";
-      if (u === "pcs" || u === "piece" || u === "pieces") return "pcs";
-      if (u === "dozen") return "dozen";
-      if (u === "box" || u === "boxes") return "box";
-      if (u === "plates") return "plates";
-      if (u === "portions") return "portions";
-      return "kg";
-    };
-
-    const parsedPairs = [];
-    let i = 0;
-    while (i < mergedTokens.length) {
-      const current = mergedTokens[i];
-      
-      if (current.type === "text") {
-        const next = mergedTokens[i + 1];
-        if (next && next.type === "number") {
-          parsedPairs.push({
-            name: current.text,
-            qty: next.qty,
-            unit: normalizeUnit(next.unit)
-          });
-          i += 2;
-        } else {
-          parsedPairs.push({
-            name: current.text,
-            qty: "1",
-            unit: "kg"
-          });
-          i += 1;
-        }
-      } else if (current.type === "number") {
-        const next = mergedTokens[i + 1];
-        if (next && next.type === "text") {
-          parsedPairs.push({
-            name: next.text,
-            qty: current.qty,
-            unit: normalizeUnit(current.unit)
-          });
-          i += 2;
-        } else {
-          i += 1;
-        }
-      }
-    }
-
-    const added = [];
-    parsedPairs.forEach(item => {
-      const cleanName = item.name.toLowerCase();
-      if (cleanName.length < 2) return;
-
-      const matched = uniqueStockItems.find(s => 
-        s.name.toLowerCase().includes(cleanName) || cleanName.includes(s.name.toLowerCase())
-      );
-
-      if (matched) {
-        added.push({
-          name: matched.name,
-          qty: item.qty,
-          unit: matched.unit,
-          item_code: matched.item_code
+  const parseVoiceInput = async (text) => {
+    setMsg("Fuzzy matching items with AI...");
+    try {
+      const res = await api.indents.voiceParse(text);
+      if (res.success && res.data && res.data.length > 0) {
+        setForm(prev => {
+          const baseItems = (prev.items.length === 1 && !prev.items[0].name) ? [] : prev.items;
+          const newItems = res.data.map((it, i) => ({
+            id: uid(),
+            name: it.name,
+            qty: it.qty.toString(),
+            unit: it.unit || "kg",
+            item_code: it.item_code || "KPL-NEW",
+            notes: ""
+          }));
+          return { ...prev, items: [...baseItems, ...newItems] };
         });
+        fetchStockLevels(res.data.map(it => it.name));
+        setMsg(`Heard: "${text}" ✓ (Added ${res.data.length} items)`);
+        setTimeout(() => setMsg(""), 3500);
       } else {
-        added.push({
-          name: item.name.toUpperCase(),
-          qty: item.qty,
-          unit: item.unit,
-          item_code: "KPL-NEW"
-        });
+        setMsg(`Heard: "${text}" but found no items.`);
+        setTimeout(() => setMsg(""), 3500);
       }
-    });
-
-    if (added.length > 0) {
-      setForm(prev => {
-        const baseItems = (prev.items.length === 1 && !prev.items[0].name) ? [] : prev.items;
-        return { ...prev, items: [...baseItems, ...added] };
-      });
-      fetchStockLevels(added.map(it => it.name));
-      setMsg(`Added ${added.length} items ✓`);
-    } else {
-      setMsg("No items recognized. Speak clearly like: 'Butter 5, Rice 10'.");
+    } catch (err) {
+      setMsg("Voice parsing failed: " + err.message);
+      setTimeout(() => setMsg(""), 4000);
     }
   };
 
@@ -829,16 +835,53 @@ export default function IndentScreen() {
   };
 
   const submit = async () => {
-    const validItems = form.items.filter((i) => i.name && i.qty);
-    if (!validItems.length) return;
+    // qty must be a real positive number — "0" and "" are truthy strings but invalid.
+    const validItems = form.items.filter((i) => i.name && parseFloat(i.qty) > 0);
+    if (!validItems.length) {
+      setMsg("Add a quantity (greater than 0) for at least one item before submitting.");
+      setTimeout(() => setMsg(""), 3000);
+      return;
+    }
     try {
       await api.indents.create({ ...form, indent_type: form.indent_type || "routine", items: validItems.map((i) => ({ ...i, qty: parseFloat(i.qty), unit: i.unit || "kg", item_code: i.item_code || "KPL-NEW" })) });
       localStorage.removeItem("kapila_indent_draft");
       setForm({ dept: deptsList[0]?.name || "", date: today(), indent_type: "routine", items: [{ name: "", qty: "", unit: "kg", item_code: "" }] });
-      setMsg("Indent submitted ✓");
-      setTimeout(() => setMsg(""), 2000);
+      
+      if (isStoreManager) {
+        setMsg("Indent submitted! Redirecting to Issuance... ✓");
+        setTimeout(() => {
+          setMsg("");
+          setCurrentScreen("store_manager_store_issuance");
+        }, 1500);
+      } else if (hasPermission && hasPermission("issuances.create")) {
+        setMsg("Indent submitted! Redirecting to Issuance... ✓");
+        setTimeout(() => {
+          setMsg("");
+          setCurrentScreen("issuance");
+        }, 1500);
+      } else {
+        setMsg("Indent submitted ✓");
+        setTimeout(() => setMsg(""), 2000);
+      }
       load({ page: 1 });
-    } catch (e) { setMsg("Error: " + e.message); }
+    } catch (e) {
+      setMsg("Error: " + e.message);
+    }
+  };
+
+  const handleDeleteIndent = async (indentId) => {
+    const confirmed = window.confirm("Are you sure you want to delete this indent request?");
+    if (!confirmed) return;
+    try {
+      const res = await api.indents.remove(indentId);
+      if (res.success) {
+        setMsg("Indent deleted ✓");
+        setTimeout(() => setMsg(""), 3000);
+        load({ page });
+      }
+    } catch (e) {
+      alert("Delete failed: " + e.message);
+    }
   };
 
   
@@ -846,12 +889,54 @@ export default function IndentScreen() {
     <Section 
       title="Indent Request" 
       sub="Departments submit nightly material requirements"
-      onBack={isChef ? () => setCurrentScreen("chef_home") : null}
+      onBack={
+        isChef         ? () => setCurrentScreen("chef_home") :
+        isStoreManager ? () => setCurrentScreen("store_manager_available_stock") :
+        null
+      }
     >
       <div className="indent-page-wrapper">
         
-        {/* --- TOP: NEW INDENT FORM --- */}
-        <div className="indent-top-section">
+        {/* --- TABS --- */}
+        <div style={{ display: "flex", gap: "12px", borderBottom: "1px solid #E5E7EB", paddingBottom: "10px", marginBottom: "16px" }}>
+          <button
+            onClick={() => setActiveTab("manual")}
+            style={{
+              background: "transparent",
+              border: "none",
+              borderBottom: activeTab === "manual" ? "2px solid #475569" : "2px solid transparent",
+              color: activeTab === "manual" ? "#1E293B" : "#64748B",
+              padding: "8px 16px",
+              fontSize: "13px",
+              fontWeight: 700,
+              cursor: "pointer",
+              transition: "all 0.15s",
+              borderRadius: 0
+            }}
+          >
+            📝 Manual Indent
+          </button>
+          <button
+            onClick={() => setActiveTab("smart")}
+            style={{
+              background: "transparent",
+              border: "none",
+              borderBottom: activeTab === "smart" ? "2px solid #e8a838" : "2px solid transparent",
+              color: activeTab === "smart" ? "#1E293B" : "#64748B",
+              padding: "8px 16px",
+              fontSize: "13px",
+              fontWeight: 700,
+              cursor: "pointer",
+              transition: "all 0.15s",
+              borderRadius: 0
+            }}
+          >
+            ⚡ Smart Auto-Indent & Recipes
+          </button>
+        </div>
+
+        {activeTab === "manual" ? (
+          <div className="indent-top-section">
           
           {/* LEFT PANEL */}
           <div className="indent-left-panel">
@@ -919,16 +1004,34 @@ export default function IndentScreen() {
                 <div style={{ marginTop: 4, marginBottom: 16 }}>
                   <p style={{ fontSize: 11, color: "#6B7280", fontWeight: 500, marginBottom: 8, letterSpacing: "0.02em" }}>Quick Add Suggestions</p>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                    {suggestedChips.map(itemName => (
-                      <button
-                        key={itemName}
-                        onClick={() => addSuggestionChip(itemName)}
-                        className="chip-suggestion"
-                        title={`Add ${itemName}`}
-                      >
-                        <span style={{ marginRight: 3, fontSize: 12, lineHeight: 1 }}>+</span>{itemName}
-                      </button>
-                    ))}
+                    {suggestedChips.map(entry => {
+                      const itemName = getDeptItemName(entry);
+                      const itemUnit = getDeptItemUnit(entry);
+                      return (
+                        <button
+                          key={itemName}
+                          onClick={() => addSuggestionChip(entry)}
+                          className="chip-suggestion"
+                          title={`Add ${itemName}${itemUnit ? ` (${itemUnit})` : ""}`}
+                        >
+                          <span style={{ marginRight: 3, fontSize: 12, lineHeight: 1 }}>+</span>
+                          {itemName}
+                          {itemUnit && (
+                            <span style={{
+                              marginLeft: 5,
+                              fontSize: 9,
+                              fontWeight: 600,
+                              color: "#6B7280",
+                              background: "rgba(107,114,128,0.12)",
+                              borderRadius: 3,
+                              padding: "1px 4px",
+                              letterSpacing: "0.03em",
+                              textTransform: "uppercase",
+                            }}>{itemUnit}</span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -955,16 +1058,16 @@ export default function IndentScreen() {
                   accept="image/*"
                   style={{ display: "none" }}
                 />
-                <button 
-                  className="action-btn subtle" 
-                  onClick={handleScanClick} 
+                <button
+                  className="action-btn subtle"
+                  onClick={handleScanClick}
                   style={{ gridColumn: "span 2" }}
                   disabled={loadingScan}
                 >
                   {loadingScan ? (
                     <>
                       <div style={{ width: 14, height: 14, border: "2px solid #475569", borderTopColor: "transparent", borderRadius: "50%", marginRight: 6, display: "inline-block", verticalAlign: "middle", animation: "spin 1s linear infinite" }} />
-                      Scanning Slip...
+                      Scanning… {scanProgress}%
                     </>
                   ) : (
                     <>
@@ -972,6 +1075,23 @@ export default function IndentScreen() {
                     </>
                   )}
                 </button>
+
+                {/* Scan progress / buffering bar */}
+                {loadingScan && (
+                  <div style={{ gridColumn: "span 2", marginTop: 4 }}>
+                    <div style={{ height: 8, background: "#E5E7EB", borderRadius: 999, overflow: "hidden" }}>
+                      <div style={{
+                        width: `${scanProgress}%`, height: "100%",
+                        background: "linear-gradient(90deg,#3b82f6,#22c55e)",
+                        borderRadius: 999, transition: "width 0.22s ease",
+                      }} />
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4, fontSize: 11, color: "#64748B", fontWeight: 500 }}>
+                      <span>{scanStage}</span>
+                      <span>{scanProgress}%</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Share Order */}
@@ -1041,13 +1161,30 @@ export default function IndentScreen() {
                         const isActive = activeRowIdx === idx;
                         const isQtyMissing = item.qtyMissing || (item.qty === "" && item.name);
 
+                        // Confidence: green = confirmed match, yellow = fuzzy guess (needs a look),
+                        // red = no match at all (item_code is still KPL-NEW).
+                        const confidence = isNewItem ? "red" : (item.matchVia === "fuzzy" ? "yellow" : "green");
+
+                        const isLowConfidence = item.confidence !== undefined && item.confidence < 0.7;
+
                         return (
                           <tr key={item.id || idx} className={`excel-row ${isActive ? 'active-row' : ''}`} onClick={() => setActiveRowIdx(idx)} style={isQtyMissing ? { background: "#fffbeb", borderLeft: "3px solid #f59e0b" } : {}}>
                             <td className="row-num">{idx + 1}</td>
                             <td>
-                              <span className={`kpl-badge ${isNewItem ? 'new' : 'existing'}`}>
-                                {item.item_code || "NEW"}
-                              </span>
+                              <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                                <span
+                                  className={`kpl-badge ${isNewItem ? 'new' : 'existing'}`}
+                                  title={confidence === "red" ? "No match — pick the real item" : confidence === "yellow" ? "Fuzzy match — verify this is correct" : "Confirmed match"}
+                                  style={{ boxShadow: `inset 3px 0 0 ${confidence === "red" ? "#EF4444" : confidence === "yellow" ? "#F59E0B" : "#10B981"}` }}
+                                >
+                                  {item.item_code || "NEW"}
+                                </span>
+                                {isLowConfidence && (
+                                  <span style={{ background: "#FEF3C7", color: "#D97706", fontSize: "10px", padding: "2px 4px", borderRadius: "4px", fontWeight: 700 }} title={`OCR read with low confidence: ${(item.confidence * 100).toFixed(0)}%`}>
+                                    ⚠️ Low
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td style={{ position: "relative" }}>
                               <ItemNameCombobox
@@ -1060,6 +1197,11 @@ export default function IndentScreen() {
                                 onChange={(val) => updateItem(idx, "name", val)}
                                 onSelect={(name) => selectComboItem(idx, name)}
                               />
+                              {item.suggestedName && (
+                                <div style={{ fontSize: 11, color: "#F59E0B", marginTop: 2 }}>
+                                  Did you mean <button type="button" onClick={(e) => { e.stopPropagation(); selectComboItem(idx, item.suggestedName); }} style={{ background: "none", border: "none", padding: 0, color: "#B45309", fontWeight: 700, cursor: "pointer", textDecoration: "underline" }}>{item.suggestedName}</button>?
+                                </div>
+                              )}
                             </td>
                             <td>
                               <input
@@ -1072,12 +1214,12 @@ export default function IndentScreen() {
                               />
                             </td>
                             <td>
-                              <select 
-                                value={item.unit} 
+                              <select
+                                value={item.unit}
                                 onChange={(e) => updateItem(idx, "unit", e.target.value)}
                                 className="excel-input"
                               >
-                                {["kg", "g", "L", "ml", "pcs", "dozen", "box", "plates", "portions"].map(u => <option key={u} value={u}>{u}</option>)}
+                                {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
                               </select>
                             </td>
                             <td>
@@ -1111,10 +1253,13 @@ export default function IndentScreen() {
                 <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
                   <button onClick={addRow} className="add-row-btn">[ + Add row ]</button>
                   <div style={{ fontSize: "13px", fontWeight: 600, color: "#475569" }}>Total items: {form.items.filter(i => i.name).length}</div>
+                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#1E293B" }}>
+                    Est. Cost: ₹{form.items.reduce((sum, item) => sum + getLineCost(stocks, item), 0).toFixed(2)}
+                  </div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
                   {msg && <span style={{ color: COLORS.success, fontSize: 13, fontWeight: 500 }}>{msg}</span>}
-                  <button className="submit-indent-btn" onClick={submit} disabled={form.items.filter((i) => i.name && i.qty).length === 0} style={{ width: "auto", padding: "8px 24px", margin: 0 }}>
+                  <button className="submit-indent-btn" onClick={submit} disabled={form.items.filter((i) => i.name && parseFloat(i.qty) > 0).length === 0} style={{ width: "auto", padding: "8px 24px", margin: 0 }}>
                     Submit Indent
                   </button>
                 </div>
@@ -1122,6 +1267,39 @@ export default function IndentScreen() {
             </Card>
           </div>
         </div>
+        ) : (
+          <SmartIndentTab
+            dept={form.dept}
+            date={form.date}
+            stocks={stocks}
+            onCompile={(compiledItems) => {
+              setForm(f => ({ ...f, items: compiledItems }));
+              setActiveTab("manual");
+              fetchStockLevels(compiledItems.map(it => it.name));
+              setMsg("Smart indent compiled — review and submit below. ✓");
+              setTimeout(() => setMsg(""), 4000);
+            }}
+             onSubmitSuccess={() => {
+               load({ page: 1 });
+               if (isStoreManager) {
+                 setMsg("Indent submitted! Redirecting to Issuance... ✓");
+                 setTimeout(() => {
+                   setMsg("");
+                   setCurrentScreen("store_manager_store_issuance");
+                 }, 1500);
+               } else if (hasPermission && hasPermission("issuances.create")) {
+                 setMsg("Indent submitted! Redirecting to Issuance... ✓");
+                 setTimeout(() => {
+                   setMsg("");
+                   setCurrentScreen("issuance");
+                 }, 1500);
+               } else {
+                 setMsg("Indent submitted directly from Smart tab ✓");
+                 setTimeout(() => setMsg(""), 4000);
+               }
+             }}
+          />
+        )}
 
         {/* --- BOTTOM: INDENT HISTORY --- */}
         <div className="indent-history-section">
@@ -1163,28 +1341,25 @@ export default function IndentScreen() {
               <>
                 {loading ? <p style={{ color: COLORS.muted, textAlign: "center", padding: 32 }}>Loading…</p> : error ? <ErrorMsg error={error} /> : (
                   <>
-                    <div className="resp-table-wrap">
-                      <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
-                        <colgroup>
-                          <col style={{ width: "20%" }} />
-                          <col style={{ width: "10%" }} />
-                          <col style={{ width: "13%" }} />
-                          <col style={{ width: "41%" }} />
-                          <col style={{ width: "16%" }} />
-                        </colgroup>
+                    <div className="resp-table-wrap" style={{ overflowX: "auto" }}>
+                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                         <thead>
-                          <tr style={{ background: "#F9FAFB" }}>
-                            <th style={{ fontSize: "11px", fontWeight: 500, color: "#6B7280", textAlign: "left", padding: "8px 10px", borderBottom: "1px solid #E5E7EB", letterSpacing: "0.04em", textTransform: "uppercase" }}>DEPARTMENT</th>
-                            <th style={{ fontSize: "11px", fontWeight: 500, color: "#6B7280", textAlign: "left", padding: "8px 10px", borderBottom: "1px solid #E5E7EB", letterSpacing: "0.04em", textTransform: "uppercase" }}>DATE</th>
-                            <th style={{ fontSize: "11px", fontWeight: 500, color: "#6B7280", textAlign: "left", padding: "8px 10px", borderBottom: "1px solid #E5E7EB", letterSpacing: "0.04em", textTransform: "uppercase" }}>TYPE</th>
-                            <th style={{ fontSize: "11px", fontWeight: 500, color: "#6B7280", textAlign: "left", padding: "8px 10px", borderBottom: "1px solid #E5E7EB", letterSpacing: "0.04em", textTransform: "uppercase" }}>ITEMS</th>
-                            <th style={{ fontSize: "11px", fontWeight: 500, color: "#6B7280", textAlign: "right", padding: "8px 10px", borderBottom: "1px solid #E5E7EB", letterSpacing: "0.04em", textTransform: "uppercase" }}>STATUS</th>
+                          <tr style={{ background: "#F9FAFB", position: "sticky", top: 0, zIndex: 1 }}>
+                            {(() => {
+                              const headers = ["#", "Department", "Date", "Type", "Item Code", "Item Name", "Qty", "Unit", "Status"];
+                              if (hasPermission && hasPermission("indents.delete")) {
+                                headers.push("Actions");
+                              }
+                              return headers.map((h) => (
+                                <th key={h} style={{ fontSize: 11, fontWeight: 600, color: "#6B7280", textAlign: "left", padding: "8px 10px", borderBottom: "2px solid #E5E7EB", borderRight: "1px solid #E5E7EB", letterSpacing: "0.04em", textTransform: "uppercase", whiteSpace: "nowrap" }}>{h}</th>
+                              ));
+                            })()}
                           </tr>
                         </thead>
                         <tbody>
                           {items.length === 0 ? (
                             <tr>
-                              <td colSpan="4" style={{ textAlign: "center", padding: "40px 20px" }}>
+                              <td colSpan={hasPermission && hasPermission("indents.delete") ? 10 : 9} style={{ textAlign: "center", padding: "40px 20px" }}>
                                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
                                   <Inbox size={32} color="#D1D5DB" />
                                   <span style={{ fontSize: "13px", color: "#9CA3AF", marginTop: "8px" }}>No indent requests found</span>
@@ -1192,40 +1367,84 @@ export default function IndentScreen() {
                               </td>
                             </tr>
                           ) : (
-                            items.map((ind) => {
+                            items.flatMap((ind, indIdx) => {
                               const statusInfo = getStatusStyleAndText(ind.status);
                               const isAdhoc = (ind.indent_type || "routine") === "adhoc";
-                              return (
-                                <tr key={ind.id} className="history-table-row">
-                                  <td style={{ padding: "10px 8px", verticalAlign: "middle" }}><span style={{ fontWeight: 500, fontSize: "13px", color: "#111827" }}>{cleanDeptName(ind.dept)}</span></td>
-                                  <td style={{ padding: "10px 8px", verticalAlign: "middle" }}><span style={{ fontSize: "12px", color: "#6B7280", whiteSpace: "nowrap" }}>{formatDate(ind.date)}</span></td>
-                                  <td style={{ padding: "10px 8px", verticalAlign: "middle" }}>
-                                    <span style={{
-                                      display: "inline-flex", alignItems: "center", gap: 3,
-                                      padding: "2px 8px", borderRadius: 20, fontSize: 10, fontWeight: 700,
-                                      background: isAdhoc ? "#FEF3C7" : "#D1FAE5",
-                                      color: isAdhoc ? "#92400E" : "#065F46",
-                                      border: `1px solid ${isAdhoc ? "#FCD34D" : "#6EE7B7"}`,
-                                      whiteSpace: "nowrap",
-                                    }}>
-                                      {isAdhoc ? "⚡ Ad-Hoc" : "✓ Routine"}
-                                    </span>
+                              const indItems = ind.items && ind.items.length > 0 ? ind.items : [{ item_code: "—", name: "—", qty: "—", unit: "" }];
+                              const rowCount = indItems.length;
+                              const groupBg = indIdx % 2 === 0 ? "#ffffff" : "#F9FAFB";
+
+                              return indItems.map((it, itIdx) => (
+                                <tr key={`${ind.id}-${itIdx}`} style={{ background: groupBg, borderBottom: itIdx === rowCount - 1 ? "2px solid #E5E7EB" : "1px solid #F3F4F6" }}>
+                                  {itIdx === 0 && (
+                                    <>
+                                      <td rowSpan={rowCount} style={{ padding: "8px 10px", verticalAlign: "top", borderRight: "1px solid #E5E7EB", color: "#94a3b8", fontSize: 11, fontWeight: 600, whiteSpace: "nowrap", borderLeft: `3px solid ${isAdhoc ? "#f59e0b" : "#22c55e"}` }}>
+                                        {indIdx + 1}
+                                      </td>
+                                      <td rowSpan={rowCount} style={{ padding: "8px 10px", verticalAlign: "top", borderRight: "1px solid #E5E7EB", fontWeight: 600, color: "#111827", fontSize: 12, whiteSpace: "nowrap" }}>
+                                        {cleanDeptName(ind.dept)}
+                                      </td>
+                                      <td rowSpan={rowCount} style={{ padding: "8px 10px", verticalAlign: "top", borderRight: "1px solid #E5E7EB", color: "#6B7280", fontSize: 11, whiteSpace: "nowrap" }}>
+                                        {formatDate(ind.date)}
+                                      </td>
+                                      <td rowSpan={rowCount} style={{ padding: "8px 10px", verticalAlign: "top", borderRight: "1px solid #E5E7EB" }}>
+                                        <span style={{
+                                          display: "inline-flex", alignItems: "center", gap: 3,
+                                          padding: "2px 8px", borderRadius: 20, fontSize: 10, fontWeight: 700,
+                                          background: isAdhoc ? "#FEF3C7" : "#D1FAE5",
+                                          color: isAdhoc ? "#92400E" : "#065F46",
+                                          border: `1px solid ${isAdhoc ? "#FCD34D" : "#6EE7B7"}`,
+                                          whiteSpace: "nowrap",
+                                        }}>
+                                          {isAdhoc ? "⚡ Ad-Hoc" : "✓ Routine"}
+                                        </span>
+                                      </td>
+                                    </>
+                                  )}
+                                  <td style={{ padding: "6px 10px", borderRight: "1px solid #E5E7EB", fontFamily: "monospace", fontSize: 10, color: "#6B7280", background: "#F8FAFC", whiteSpace: "nowrap" }}>
+                                    {it.item_code || "—"}
                                   </td>
-                                  <td style={{ padding: "10px 8px", verticalAlign: "middle" }}>
-                                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
-                                      {(ind.items || []).map((it, i) => (
-                                        <div key={i} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                                          <span style={{ background: "#F3F4F6", border: "1px solid #E5E7EB", borderRadius: "4px", padding: "2px 6px", fontSize: "10px", fontFamily: "monospace", color: "#6B7280" }}>{it.item_code}</span>
-                                          <span style={{ fontSize: "11px", color: "#374151" }}>{it.name} · {it.qty} {it.unit || "kg"}</span>
-                                        </div>
-                                      ))}
-                                    </div>
+                                  <td style={{ padding: "6px 10px", borderRight: "1px solid #E5E7EB", color: "#1e293b", fontWeight: 500, minWidth: 160 }}>
+                                    {it.name}
                                   </td>
-                                  <td style={{ padding: "10px 8px", textAlign: "right", verticalAlign: "middle" }}>
-                                    <span style={{ background: statusInfo.bg, color: statusInfo.color, padding: "2px 10px", borderRadius: "20px", fontSize: "10px", fontWeight: 500, display: "inline-block" }}>{statusInfo.text}</span>
+                                  <td style={{ padding: "6px 10px", borderRight: "1px solid #E5E7EB", color: "#374151", textAlign: "right", fontWeight: 600, whiteSpace: "nowrap" }}>
+                                    {it.qty}
                                   </td>
+                                  <td style={{ padding: "6px 10px", borderRight: "1px solid #E5E7EB", color: "#6B7280", fontSize: 11, whiteSpace: "nowrap" }}>
+                                    {it.unit || "kg"}
+                                  </td>
+                                  {itIdx === 0 && (
+                                    <>
+                                      <td rowSpan={rowCount} style={{ padding: "8px 10px", verticalAlign: "top", textAlign: "center", borderRight: (hasPermission && hasPermission("indents.delete")) ? "1px solid #E5E7EB" : "none" }}>
+                                        <span style={{ background: statusInfo.bg, color: statusInfo.color, padding: "3px 10px", borderRadius: "20px", fontSize: "10px", fontWeight: 600, display: "inline-block", whiteSpace: "nowrap" }}>{statusInfo.text}</span>
+                                      </td>
+                                      {hasPermission && hasPermission("indents.delete") && (
+                                        <td rowSpan={rowCount} style={{ padding: "8px 10px", verticalAlign: "top", textAlign: "center" }}>
+                                          {ind.status !== "issued" && ind.status !== "partially_issued" ? (
+                                            <button
+                                              onClick={() => handleDeleteIndent(ind.id)}
+                                              style={{
+                                                background: "#fee2e2",
+                                                color: "#ef4444",
+                                                border: "1px solid #fca5a5",
+                                                padding: "4px 8px",
+                                                borderRadius: "4px",
+                                                fontSize: "11px",
+                                                fontWeight: 600,
+                                                cursor: "pointer"
+                                              }}
+                                            >
+                                              Delete
+                                            </button>
+                                          ) : (
+                                            <span style={{ fontSize: "11px", color: "#9ca3af" }} title="Issuance done — cannot delete">issued</span>
+                                          )}
+                                        </td>
+                                      )}
+                                    </>
+                                  )}
                                 </tr>
-                              );
+                              ));
                             })
                           )}
                         </tbody>
@@ -1254,7 +1473,7 @@ export default function IndentScreen() {
                 ))}
               </div>
               <div style={{ flex: 1, overflowY: "auto", marginBottom: 16, display: "flex", flexDirection: "column", gap: 6, maxHeight: 260, paddingRight: 6 }}>
-                {uniqueStockItems.filter(s => s.name.toLowerCase().includes(searchQuery.toLowerCase())).filter(s => activeCategory === "All" || getItemCategory(s.name) === activeCategory).map((s) => {
+                {filteredStockItems.filter(s => s.name.toLowerCase().includes(searchQuery.toLowerCase())).filter(s => activeCategory === "All" || getItemCategory(s.name) === activeCategory).map((s) => {
                   const isChecked = !!selectedItems[s.name];
                   return (
                     <label key={s.item_code} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", background: isChecked ? COLORS.accent + "11" : COLORS.bg + "44", border: `1px solid ${isChecked ? COLORS.accent + "44" : COLORS.border + "44"}`, borderRadius: 6, cursor: "pointer", transition: "all 0.15s" }}>
@@ -1288,7 +1507,6 @@ export default function IndentScreen() {
         .indent-top-section {
           display: flex;
           gap: 16px;
-          min-height: 600px;
         }
         .indent-left-panel {
           width: 35%;

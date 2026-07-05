@@ -1,4 +1,5 @@
 const db = require("../db");
+const { publish } = require("../services/kafkaProducer");
 
 // Helper to generate a unique GRN number: GRN-YYYYMMDD-XXXX
 async function generateGRNNumber(dateStr) {
@@ -42,7 +43,7 @@ async function list(req, res, next) {
       .leftJoin("purchase_orders", "goods_receipt_notes.po_id", "purchase_orders.id")
       .modify(filter)
       .select("goods_receipt_notes.*", "suppliers.name as supplier_name", "purchase_orders.po_number as po_number")
-      .orderBy(sort ? `goods_receipt_notes.${sort}` : "goods_receipt_notes.date", order || "desc")
+      .orderBy(sort ? `goods_receipt_notes.${sort}` : "goods_receipt_notes.date", order || "desc").orderBy("goods_receipt_notes.id", "desc")
       .offset(offset)
       .limit(limit);
 
@@ -175,6 +176,8 @@ async function create(req, res, next) {
       return { ...grn, items: savedItems };
     });
 
+    publish("grn-events", { type: "grn.create", id: result.id, grn_number: result.grn_number, total_amount: result.total_amount });
+    publish("stock-events", { type: "stock.grn_receive", grn_id: result.id, items: result.items.map(i => ({ item_code: i.item_code, qty_accepted: i.qty_accepted })) });
     res.status(201).json({ success: true, data: result });
   } catch (err) {
     next(err);
@@ -203,6 +206,7 @@ async function remove(req, res, next) {
       }
     });
 
+    publish("grn-events", { type: "grn.delete", id: grn.id, grn_number: grn.grn_number });
     res.json({ success: true, message: "Goods Receipt Note deleted and stock levels reversed successfully." });
   } catch (err) {
     next(err);

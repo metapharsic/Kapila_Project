@@ -8,7 +8,11 @@ async function list(req, res, next) {
 
     const filter = (qb) => {
       if (is_active !== undefined) qb.where("reorder_points.is_active", is_active === "true");
-      if (q) qb.whereILike("reorder_points.name", `%${q}%`).orWhereILike("reorder_points.item_code", `%${q}%`);
+      if (q) {
+        qb.where((sub) => {
+          sub.whereILike("reorder_points.name", `%${q}%`).orWhereILike("reorder_points.item_code", `%${q}%`);
+        });
+      }
     };
 
     const [{ count }] = await db("reorder_points").modify(filter).count("id as count");
@@ -16,7 +20,7 @@ async function list(req, res, next) {
       .leftJoin("suppliers", "reorder_points.preferred_supplier_id", "suppliers.id")
       .modify(filter)
       .select("reorder_points.*", "suppliers.name as supplier_name")
-      .orderBy(sort || "name", order || "asc")
+      .orderBy(sort ? `reorder_points.${sort}` : "reorder_points.name", order || "asc").orderBy("reorder_points.id", "desc")
       .offset(offset).limit(limit);
 
     // Attach current stock level to each row
@@ -113,4 +117,133 @@ async function alerts(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { list, create, update, remove, alerts };
+async function predictive(req, res, next) {
+  try {
+    const points = await db("reorder_points")
+      .leftJoin("suppliers", "reorder_points.preferred_supplier_id", "suppliers.id")
+      .select("reorder_points.*", "suppliers.name as preferred_supplier_name", "suppliers.phone as preferred_supplier_phone")
+      .where("reorder_points.is_active", true);
+
+    if (points.length === 0) {
+      return res.json({ success: true, data: [] });
+    }
+
+    const itemCodes = points.map(p => p.item_code);
+
+    const fourteenDaysAgo = new Date();
+    fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
+    const fourteenDaysAgoStr = fourteenDaysAgo.toISOString().slice(0, 10);
+
+    const consumption = await db("issuance_items")
+      .join("issuances", "issuances.id", "issuance_items.issuance_id")
+      .where("issuances.date", ">=", fourteenDaysAgoStr)
+      .whereIn("issuance_items.item_code", itemCodes)
+      .select("issuance_items.item_code")
+      .sum("issuance_items.issued as total_issued")
+      .groupBy("issuance_items.item_code");
+
+    const consumptionMap = {};
+    consumption.forEach(c => {
+      consumptionMap[c.item_code] = parseFloat(c.total_issued || 0);
+    });
+
+    const stockLevels = await db("stock")
+      .whereIn("item_code", itemCodes)
+      .select("item_code", "unit")
+      .sum("remaining as total_remaining")
+      .groupBy("item_code", "unit");
+
+    const stockMap = {};
+    stockLevels.forEach(s => {
+      stockMap[s.item_code] = {
+        remaining: parseFloat(s.total_remaining || 0),
+        unit: s.unit
+      };
+    });
+
+    // "Opening Stock" (and similar) are bulk-import placeholders for the
+    // opening balance — not real vendors. Never surface them as a supplier
+    // recommendation or WhatsApp target.
+    const PLACEHOLDER_SUPPLIERS = ["opening stock", "unknown", "n/a", "none"];
+    const purchases = await db("stock")
+      .whereIn("item_code", itemCodes)
+      .whereNotNull("supplier")
+      .whereNotNull("price")
+      .where("price", ">", 0)
+      .whereNotIn(db.raw("LOWER(supplier)"), PLACEHOLDER_SUPPLIERS)
+      .select("item_code", "supplier", "price")
+      .orderBy("price", "asc");
+
+    const supplierComparisonMap = {};
+    purchases.forEach(p => {
+      if (!supplierComparisonMap[p.item_code]) {
+        supplierComparisonMap[p.item_code] = [];
+      }
+      if (!supplierComparisonMap[p.item_code].some(item => item.supplier.toLowerCase() === p.supplier.toLowerCase())) {
+        supplierComparisonMap[p.item_code].push({
+          supplier: p.supplier,
+          price: parseFloat(p.price)
+        });
+      }
+    });
+
+    const predictions = points.map(p => {
+      const stockInfo = stockMap[p.item_code] || { remaining: 0, unit: "kg" };
+      const currentStock = stockInfo.remaining;
+      const unit = stockInfo.unit || "kg";
+      
+      const totalIssued14 = consumptionMap[p.item_code] || 0;
+      const velocity = totalIssued14 / 14;
+
+      let daysToOut = 999;
+      if (currentStock <= 0) {
+        daysToOut = 0;
+      } else if (velocity > 0) {
+        daysToOut = parseFloat((currentStock / velocity).toFixed(1));
+      }
+
+      const comparisons = supplierComparisonMap[p.item_code] || [];
+      const cheapestSupplier = comparisons[0] || null;
+
+      const hasRealSupplier = !!(p.preferred_supplier_name || cheapestSupplier);
+      let recommendedSupplierName = p.preferred_supplier_name || (cheapestSupplier ? cheapestSupplier.supplier : null);
+      let recommendedSupplierPhone = p.preferred_supplier_phone || "";
+      let recommendedPrice = cheapestSupplier ? cheapestSupplier.price : null;
+      const reorderQty = p.reorder_qty || 50;
+
+      // No real supplier on record (or no phone) — don't generate a dead wa.me link,
+      // the UI should prompt "add supplier" instead of opening a blank chat.
+      const canWhatsApp = hasRealSupplier && !!recommendedSupplierPhone.replace(/[^0-9]/g, "");
+      const waText = `Hi ${recommendedSupplierName}, please supply the following item for Hotel Kapila:\n- ${p.name} (${p.item_code}): ${reorderQty} ${unit}\n\nPlease confirm delivery date. Thank you!`;
+      const waLink = canWhatsApp
+        ? `https://wa.me/${recommendedSupplierPhone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(waText)}`
+        : null;
+
+      return {
+        id: p.id,
+        item_code: p.item_code,
+        name: p.name,
+        current_stock: currentStock,
+        unit,
+        velocity: parseFloat(velocity.toFixed(2)),
+        days_to_out: daysToOut,
+        min_qty: p.min_qty,
+        reorder_qty: reorderQty,
+        comparisons,
+        cheapest_supplier: cheapestSupplier,
+        recommended_supplier: recommendedSupplierName,
+        has_real_supplier: hasRealSupplier,
+        recommended_price: recommendedPrice,
+        wa_link: waLink,
+        needs_reorder: daysToOut <= 3 || currentStock <= p.min_qty
+      };
+    });
+
+    const sorted = predictions.sort((a, b) => a.days_to_out - b.days_to_out);
+    res.json({ success: true, data: sorted });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { list, create, update, remove, alerts, predictive };

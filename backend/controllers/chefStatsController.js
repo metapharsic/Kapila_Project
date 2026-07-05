@@ -34,7 +34,8 @@ async function overview(req, res, next) {
       issuancesSum,
       issuanceItemsSum,
       productionSum,
-      leftoversSum
+      leftoversSum,
+      anomaliesSum
     ] = await Promise.all([
       db("indents")
         .whereBetween("date", [from, to])
@@ -67,20 +68,12 @@ async function overview(req, res, next) {
 
       db("issuance_items")
         .join("issuances", "issuances.id", "issuance_items.issuance_id")
-        .leftJoin(
-          db("stock")
-            .select("item_code", db.raw("AVG(price) as avg_price"))
-            .groupBy("item_code")
-            .as("sp"),
-          "sp.item_code",
-          "issuance_items.item_code"
-        )
         .whereBetween("issuances.date", [from, to])
         .whereRaw("LOWER(issuances.dept) IN (" + deptNames.map(() => "?").join(",") + ")", deptNames)
         .select(
           db.raw("LOWER(issuances.dept) as dept"),
           db.raw("SUM(issuance_items.issued) as total_items_issued"),
-          db.raw("SUM(issuance_items.issued * COALESCE(sp.avg_price, 0)) as estimated_cost")
+          db.raw("SUM(issuance_items.issued * COALESCE(NULLIF(issuance_items.unit_price, 0), (SELECT price FROM stock WHERE LOWER(stock.name) = LOWER(issuance_items.name) ORDER BY id DESC LIMIT 1), 0)) as estimated_cost")
         )
         .groupByRaw("LOWER(issuances.dept)"),
 
@@ -101,7 +94,17 @@ async function overview(req, res, next) {
           db.raw("LOWER(dept) as dept"),
           db.raw("SUM(qty) as total_leftover_qty")
         )
-        .groupByRaw("LOWER(dept)")
+        .groupByRaw("LOWER(dept)"),
+
+      db("anomaly_alerts")
+        .whereBetween("date", [from, to])
+        .whereRaw("LOWER(department) IN (" + deptNames.map(() => "?").join(",") + ")", deptNames)
+        .select(
+          db.raw("LOWER(department) as dept"),
+          db.raw("COUNT(id) as total_anomalies"),
+          db.raw("COUNT(id) FILTER (WHERE status != 'RESOLVED') as unresolved_anomalies")
+        )
+        .groupByRaw("LOWER(department)")
     ]);
 
     const indentsMap = Object.fromEntries(indentsSum.map((row) => [row.dept, row]));
@@ -110,6 +113,7 @@ async function overview(req, res, next) {
     const issuanceItemsMap = Object.fromEntries(issuanceItemsSum.map((row) => [row.dept, row]));
     const productionMap = Object.fromEntries(productionSum.map((row) => [row.dept, row]));
     const leftoversMap = Object.fromEntries(leftoversSum.map((row) => [row.dept, row.total_leftover_qty]));
+    const anomaliesMap = Object.fromEntries(anomaliesSum.map((row) => [row.dept, row]));
 
     const result = depts.map((d) => {
       const nameLower = d.name.toLowerCase();
@@ -123,11 +127,12 @@ async function overview(req, res, next) {
       const total_plates = parseFloat(productionMap[nameLower]?.total_plates || 0);
       const distinct_production_days = parseInt(productionMap[nameLower]?.distinct_production_days || 0);
       const total_leftover_qty = parseFloat(leftoversMap[nameLower] || 0);
+      const total_anomalies = parseInt(anomaliesMap[nameLower]?.total_anomalies || 0);
+      const unresolved_anomalies = parseInt(anomaliesMap[nameLower]?.unresolved_anomalies || 0);
 
+      const cost_per_plate = total_plates > 0 ? parseFloat((estimated_cost / total_plates).toFixed(2)) : 0.0;
       const waste_rate_pct = total_plates > 0 ? parseFloat(((total_leftover_qty / total_plates) * 100).toFixed(1)) : 0.0;
       const avg_daily_plates = distinct_production_days > 0 ? parseFloat((total_plates / distinct_production_days).toFixed(1)) : 0.0;
-      const efficiency_score = Math.max(0, Math.min(100, parseFloat((100 - waste_rate_pct).toFixed(1))));
-
       return {
         dept_id: d.id,
         dept_name: d.name,
@@ -140,10 +145,12 @@ async function overview(req, res, next) {
         total_items_issued,
         total_plates,
         total_leftover_qty,
+        total_anomalies,
+        unresolved_anomalies,
         waste_rate_pct,
         estimated_cost: parseFloat(estimated_cost.toFixed(2)),
-        avg_daily_plates,
-        efficiency_score
+        cost_per_plate,
+        avg_daily_plates
       };
     });
 
@@ -175,7 +182,8 @@ async function detail(req, res, next) {
       issuancesSum,
       issuanceItemsSum,
       productionSum,
-      leftoversSum
+      leftoversSum,
+      anomaliesSum
     ] = await Promise.all([
       db("indents")
         .whereBetween("date", [from, to])
@@ -201,19 +209,11 @@ async function detail(req, res, next) {
 
       db("issuance_items")
         .join("issuances", "issuances.id", "issuance_items.issuance_id")
-        .leftJoin(
-          db("stock")
-            .select("item_code", db.raw("AVG(price) as avg_price"))
-            .groupBy("item_code")
-            .as("sp"),
-          "sp.item_code",
-          "issuance_items.item_code"
-        )
         .whereBetween("issuances.date", [from, to])
         .whereRaw("LOWER(issuances.dept) = ?", [nameLower])
         .select(
           db.raw("SUM(issuance_items.issued) as total_items_issued"),
-          db.raw("SUM(issuance_items.issued * COALESCE(sp.avg_price, 0)) as estimated_cost")
+          db.raw("SUM(issuance_items.issued * COALESCE(NULLIF(issuance_items.unit_price, 0), (SELECT price FROM stock WHERE LOWER(stock.name) = LOWER(issuance_items.name) ORDER BY id DESC LIMIT 1), 0)) as estimated_cost")
         )
         .first(),
 
@@ -230,6 +230,15 @@ async function detail(req, res, next) {
         .whereBetween("date", [from, to])
         .whereRaw("LOWER(dept) = ?", [nameLower])
         .sum("qty as total_leftover_qty")
+        .first(),
+
+      db("anomaly_alerts")
+        .whereBetween("date", [from, to])
+        .whereRaw("LOWER(department) = ?", [nameLower])
+        .select(
+          db.raw("COUNT(id) as total_anomalies"),
+          db.raw("COUNT(id) FILTER (WHERE status != 'RESOLVED') as unresolved_anomalies")
+        )
         .first()
     ]);
 
@@ -242,10 +251,12 @@ async function detail(req, res, next) {
     const total_plates = parseFloat(productionSum?.total_plates || 0);
     const distinct_production_days = parseInt(productionSum?.distinct_production_days || 0);
     const total_leftover_qty = parseFloat(leftoversSum?.total_leftover_qty || 0);
+    const total_anomalies = parseInt(anomaliesSum?.total_anomalies || 0);
+    const unresolved_anomalies = parseInt(anomaliesSum?.unresolved_anomalies || 0);
 
+    const cost_per_plate = total_plates > 0 ? parseFloat((estimated_cost / total_plates).toFixed(2)) : 0.0;
     const waste_rate_pct = total_plates > 0 ? parseFloat(((total_leftover_qty / total_plates) * 100).toFixed(1)) : 0.0;
     const avg_daily_plates = distinct_production_days > 0 ? parseFloat((total_plates / distinct_production_days).toFixed(1)) : 0.0;
-    const efficiency_score = Math.max(0, Math.min(100, parseFloat((100 - waste_rate_pct).toFixed(1))));
 
     const summary = {
       total_indents,
@@ -255,10 +266,12 @@ async function detail(req, res, next) {
       total_items_issued,
       total_plates,
       total_leftover_qty,
+      total_anomalies,
+      unresolved_anomalies,
       waste_rate_pct,
       estimated_cost: parseFloat(estimated_cost.toFixed(2)),
-      avg_daily_plates,
-      efficiency_score
+      cost_per_plate,
+      avg_daily_plates
     };
 
     // 2. Material Breakdown
@@ -277,8 +290,8 @@ async function detail(req, res, next) {
         "issuance_items.item_code",
         "issuance_items.unit",
         db.raw("SUM(issuance_items.issued) as total_issued"),
-        db.raw("AVG(COALESCE(sp.avg_price, 0)) as avg_price"),
-        db.raw("SUM(issuance_items.issued * COALESCE(sp.avg_price, 0)) as estimated_cost")
+        db.raw("AVG(COALESCE(NULLIF(issuance_items.unit_price, 0), sp.avg_price, (SELECT price FROM stock WHERE LOWER(stock.name) = LOWER(issuance_items.name) ORDER BY id DESC LIMIT 1), 0)) as avg_price"),
+        db.raw("SUM(issuance_items.issued * COALESCE(NULLIF(issuance_items.unit_price, 0), sp.avg_price, (SELECT price FROM stock WHERE LOWER(stock.name) = LOWER(issuance_items.name) ORDER BY id DESC LIMIT 1), 0)) as estimated_cost")
       )
       .groupBy("issuance_items.name", "issuance_items.item_code", "issuance_items.unit")
       .orderBy("total_issued", "desc")

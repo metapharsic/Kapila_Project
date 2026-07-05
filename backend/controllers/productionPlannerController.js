@@ -262,12 +262,25 @@ async function getAnalytics(req, res, next) {
       .orderBy("total_plates_wasted", "desc")
       .limit(10);
 
+    // 4. Cluster waste reasons using Gemini AI
+    const reasonsRows = await db("production_plans")
+      .whereNotNull("waste_reason")
+      .whereNot("waste_reason", "")
+      .select("waste_reason")
+      .orderBy("created_at", "desc")
+      .limit(100);
+    const reasons = reasonsRows.map(r => r.waste_reason);
+    
+    const { clusterWasteReasons } = require("../services/localAI");
+    const wasteClusters = await clusterWasteReasons(reasons);
+
     res.json({
       success: true,
       data: {
         recipeTrends,
         dailyWaste,
         mostWasted,
+        wasteClusters
       },
     });
   } catch (err) {

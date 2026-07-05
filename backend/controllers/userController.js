@@ -45,7 +45,12 @@ async function list(req, res, next) {
     };
 
     const [{ count }] = await db("users").modify(filter).count("users.id as count");
-    const users = await db("users").modify(filter).orderBy("users.created_at", "desc").offset(offset).limit(limit);
+    const users = await db("users").modify(filter)
+      .orderBy([
+        { column: "users.created_at", order: "desc" },
+        { column: "users.id", order: "desc" }
+      ])
+      .offset(offset).limit(limit);
     res.json({ success: true, data: await hydrateUsers(users), total: parseInt(count), page, limit });
   } catch (err) { next(err); }
 }

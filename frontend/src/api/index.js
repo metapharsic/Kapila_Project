@@ -4,25 +4,39 @@ export const stock = {
   list:   (params) => api.get("/stock", params),
   create: (body)   => api.post("/stock", body),
   update: (id, payload) => api.patch(`/stock/${id}`, payload),
-  remove: (id)     => api.delete(`/stock/${id}`),
+  updateUnit: (item_code, unit) => api.patch("/stock/unit", { item_code, unit }),
+  remove: (id, reason) => api.delete(`/stock/${id}`, reason ? { reason } : undefined),
   ledger:   (params) => api.get("/stock/ledger", params),
   insights: () => api.get("/stock/insights"),
-  available: (names) => api.get("/stock/available", { names: Array.isArray(names) ? names.join(",") : names }),
+  available: (names, codes) => api.get("/stock/available", {
+    names: Array.isArray(names) ? names.join(",") : names,
+    codes: Array.isArray(codes) ? codes.join(",") : codes,
+  }),
   reconcile: (body) => api.post("/stock/reconcile", body),
+  supplierRates: (item) => api.get("/stock/supplier-rates", { item }),
+  createAlias: (alias, item_code) => api.post("/stock/alias", { alias, item_code }),
+  searchNLP: (query) => api.post("/stock/search-nlp", { query }),
+  substitute: (name) => api.get("/stock/substitute", { name }),
 };
 
 export const indents = {
-  list:         (params) => api.get("/indents", params),
-  create:       (body)   => api.post("/indents", body),
-  updateStatus: (id, status) => api.patch(`/indents/${id}`, { status }),
-  updateItems:  (id, items) => api.patch(`/indents/${id}/items`, { items }),
-  remove:       (id) => api.delete(`/indents/${id}`),
+  list:            (params) => api.get("/indents", params),
+  recommendations: (params) => api.get("/indents/recommendations", params),
+  smartAutofill:   (body)   => api.post("/indents/smart-autofill", body),
+  voiceParse:      (text)   => api.post("/indents/voice-parse", { text }),
+  create:          (body)   => api.post("/indents", body),
+  updateStatus:    (id, status) => api.patch(`/indents/${id}`, { status }),
+  updateItems:     (id, items) => api.patch(`/indents/${id}/items`, { items }),
+  remove:          (id) => api.delete(`/indents/${id}`),
+  closeDay:        (body) => api.post("/indents/day-close", body),
 };
 
 export const issuances = {
-  list:   (params) => api.get("/issuances", params),
-  create: (body)   => api.post("/issuances", body),
-  remove: (id)     => api.delete(`/issuances/${id}`),
+  list:        (params) => api.get("/issuances", params),
+  bulkPreview: () => api.get("/issuances/bulk-preview"),
+  bulkIssue:   (indentIds) => api.post("/issuances/bulk-issue", { indentIds }),
+  create:      (body)   => api.post("/issuances", body),
+  remove:      (id)     => api.delete(`/issuances/${id}`),
 };
 
 export const production = {
@@ -37,8 +51,12 @@ export const leftovers = {
 
 export const dashboard = {
   summary:   (date)   => api.get("/dashboard", { date }),
+  storeHome: () => api.get("/dashboard/store-home"),
+  morningBriefing: () => api.get("/dashboard/morning-briefing"),
   analytics: (params) => api.get("/dashboard/analytics", params),
   procurement: (params) => api.get("/dashboard/procurement", params),
+  adhocSummary: (days) => api.get("/dashboard/adhoc-summary", { days }),
+  indentFunnel: () => api.get("/dashboard/indent-funnel"),
 };
 
 export const search = {
@@ -47,7 +65,7 @@ export const search = {
 
 export const scan = {
   indent:   (image, mimeType) => api.post("/scan/indent", { image, mime_type: mimeType }),
-  purchase: (image, mimeType) => api.post("/scan/purchase", { image, mime_type: mimeType }),
+  purchase: (image, mimeType, poId) => api.post("/scan/purchase", { image, mime_type: mimeType, po_id: poId }),
   text:     (text) => api.post("/scan/text", { text }),
   voice:    (audio, mimeType) => api.post("/scan/voice", { audio, mime_type: mimeType }),
 };
@@ -58,6 +76,11 @@ export const suppliers = {
   update: (id, body) => api.patch(`/suppliers/${id}`, body),
   remove: (id)     => api.delete(`/suppliers/${id}`),
   performance: (id) => api.get(`/suppliers/${id}/performance`),
+};
+
+export const rateQuotes = {
+  compare: (item_code) => api.get("/rate-quotes/compare", { item_code }),
+  create: (body) => api.post("/rate-quotes", body),
 };
 
 export const purchaseOrders = {
@@ -88,9 +111,25 @@ export const transfers = {
 export const reorderPoints = {
   list:   (params) => api.get("/reorder-points", params),
   alerts: ()       => api.get("/reorder-points/alerts"),
+  predictive: ()   => api.get("/reorder-points/predictive"),
   create: (body)   => api.post("/reorder-points", body),
   update: (id, body) => api.patch(`/reorder-points/${id}`, body),
   remove: (id)     => api.delete(`/reorder-points/${id}`),
+};
+
+export const notifications = {
+  list:     () => api.get("/notifications"),
+  markRead: (id) => api.patch(`/notifications/${id}/read`),
+};
+
+export const approvals = {
+  pending: () => api.get("/approvals/pending"),
+  approve: (id, notes) => api.post(`/approvals/${id}/approve`, { notes }),
+  reject:  (id, notes) => api.post(`/approvals/${id}/reject`, { notes }),
+  rules:   () => api.get("/approvals/rules"),
+  createRule: (body) => api.post("/approvals/rules", body),
+  updateRule: (id, body) => api.patch(`/approvals/rules/${id}`, body),
+  removeRule: (id) => api.delete(`/approvals/rules/${id}`),
 };
 
 export const departments = {
@@ -103,6 +142,7 @@ export const departments = {
 
 export const recipes = {
   list: () => api.get("/recipes"),
+  expirySuggestions: () => api.get("/recipes/expiry-suggestions"),
   create: (body) => api.post("/recipes", body),
   update: (id, body) => api.patch(`/recipes/${id}`, body),
   remove: (id) => api.delete(`/recipes/${id}`),
@@ -150,6 +190,7 @@ export const users = {
 
 export const roles = {
   list: () => api.get("/roles"),
+  update: (id, body) => api.patch(`/roles/${id}`, body),
 };
 
 export const permissions = {
@@ -167,5 +208,15 @@ export const chefStats = {
 
 export const audits = {
   summary: () => api.get("/audits/summary"),
+};
+
+export const anomalies = {
+  list: (params) => api.get("/anomalies", params),
+  update: (id, payload) => api.patch(`/anomalies/${id}`, payload),
+};
+
+export const handoffs = {
+  latest: () => api.get("/handoffs/latest"),
+  create: (body) => api.post("/handoffs", body)
 };
 

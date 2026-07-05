@@ -42,7 +42,7 @@ const toRecipeDraft = (recipe) => ({
 });
 
 export default function ProductionPlannerScreen() {
-  const { setCurrentScreen, setIndentPreFill, stocks = [] } = useAppContext();
+  const { setCurrentScreen, setIndentPreFill, setIndentSmartPreFill, stocks = [] } = useAppContext();
   const { roles } = useAuth();
   const isChef = roles.some((r) => r.key === "chef");
   const [activeTab, setActiveTab] = useState("library"); // "library", "planning", "outcomes", "analytics"
@@ -324,6 +324,40 @@ export default function ProductionPlannerScreen() {
     setCurrentScreen("indent");
   };
 
+  // Write planned recipe+plates into SmartIndentTab's localStorage draft,
+  // then navigate to indent screen with Smart tab open.
+  const handleSmartIndentFromPlan = (plan) => {
+    const recipe = recipesList.find((r) => r.id === plan.recipe_id);
+    if (!recipe) return;
+    const dept = plan.dept || selectedDept;
+    const draft = {
+      plannedRecipes: [{ recipe, plates: plan.planned_plates }],
+      selectedItems: {},
+      quantities: {},
+    };
+    localStorage.setItem(`kapila_smart_indent_draft_${dept}`, JSON.stringify(draft));
+    setIndentSmartPreFill({ dept, date: plan.planned_date });
+    setCurrentScreen("indent");
+  };
+
+  // Merge ALL planned (non-completed) plans for the schedule date into one Smart Indent.
+  const handleSmartIndentFromAllPlans = () => {
+    const pending = filteredPlans.filter((p) => p.status === "Planned");
+    if (!pending.length) return;
+    const dept = selectedDept;
+    const plannedRecipes = pending
+      .map((plan) => {
+        const recipe = recipesList.find((r) => r.id === plan.recipe_id);
+        return recipe ? { recipe, plates: plan.planned_plates } : null;
+      })
+      .filter(Boolean);
+    if (!plannedRecipes.length) return;
+    const draft = { plannedRecipes, selectedItems: {}, quantities: {} };
+    localStorage.setItem(`kapila_smart_indent_draft_${dept}`, JSON.stringify(draft));
+    setIndentSmartPreFill({ dept, date: scheduleFilterDate });
+    setCurrentScreen("indent");
+  };
+
   // Sub-flow 3: EOD Waste Tracker actions
   const openOutcomeModal = (plan) => {
     setOutcomePlan(plan);
@@ -539,7 +573,7 @@ export default function ProductionPlannerScreen() {
                     >
                       <div>
                         <strong style={{ display: "block", fontSize: 13.5, color: COLORS.text }}>{r.name}</strong>
-                        <span style={{ fontSize: 11, color: COLORS.muted }}>{r.category} • {r.items?.length || 0} Ingredients</span>
+                        <span style={{ fontSize: 11, color: COLORS.muted }}>{r.category} • {r.items?.length || 0} Ingredient{r.items?.length === 1 ? "" : "s"}</span>
                       </div>
                       <ChevronRight size={16} color={COLORS.muted} />
                     </div>
@@ -788,10 +822,15 @@ export default function ProductionPlannerScreen() {
             </Card>
 
             <Card style={{ padding: 0, overflow: "hidden" }}>
-              <div style={{ padding: "14px 20px", borderBottom: `1px solid ${COLORS.border}` }}>
+              <div style={{ padding: "14px 20px", borderBottom: `1px solid ${COLORS.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <p style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: COLORS.muted, margin: 0 }}>
                   Daily Schedule: {scheduleFilterDate} ({filteredPlans.length} plans)
                 </p>
+                {filteredPlans.some((p) => p.status === "Planned") && (
+                  <Btn small onClick={handleSmartIndentFromAllPlans} icon={<ClipboardSignature size={13} />}>
+                    Generate Smart Indent for All
+                  </Btn>
+                )}
               </div>
 
               {filteredPlans.length === 0 ? (
@@ -846,11 +885,11 @@ export default function ProductionPlannerScreen() {
 
                       {plan.status === "Planned" ? (
                         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10 }}>
-                          <Btn small variant="ghost" onClick={() => handleSendIndent(plan)} icon={<ClipboardSignature size={13} />}>
-                            Generate Indent
+                          <Btn small variant="ghost" onClick={() => handleSmartIndentFromPlan(plan)} icon={<ClipboardSignature size={13} />}>
+                            Smart Indent
                           </Btn>
                           <Btn small variant="ghost" onClick={() => setActiveTab("outcomes")} icon={<ArrowRight size={13} />}>
-                            Go to Log Outcome
+                            Log Outcome
                           </Btn>
                         </div>
                       ) : (

@@ -42,7 +42,14 @@ export const DEPARTMENTS = [
   "CHINESE & DOSA", "MOCKTAILS & CONTINENTAL", "RESTAURANT", "ROOM SERVICE"
 ];
 
-export const UNITS = ["kg", "g", "L", "ml", "pcs", "dozen", "box", "plates", "portions"];
+export const UNITS = ["kg", "g", "L", "ml", "pcs", "dozen", "box", "pkt", "bottle", "tin", "jar", "bulk", "plates", "portions"];
+
+export const STOCK_CATEGORIES = [
+  "General", "Spices", "Dairy", "Cereals", "Flour", "Rice", "Oils", "Vegetables",
+  "Fruits", "Dry Friuts", "Meat", "Sauces", "Beverages", "Syrup", "Crush",
+  "Frozen", "Staples", "Disposal", "House Keeping",
+  "Bakery", "Chemicals", "Dals", "Fuel", "Ice Cream", "Linen",
+];
 
 export const globalCss = `
   @import url('https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap');

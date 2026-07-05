@@ -1,5 +1,6 @@
 const db = require("../db");
 const { applyDepartmentScope, assertDepartmentAccess } = require("../services/permissionService");
+const { publish } = require("../services/kafkaProducer");
 
 // GET /api/production
 // Query params: dept, date_from, date_to, q (searches notes+dept), page, limit, sort, order
@@ -21,8 +22,8 @@ async function list(req, res, next) {
     const listQuery = db("production").modify(filter);
     await applyDepartmentScope(listQuery, req.user, "dept");
     const rows = await listQuery
-      .select("id", "dept", "date", "plates", "notes", "created_at")
-      .orderBy(sort, order).offset(offset).limit(limit);
+      .select("id", "dept", "date", "item_name", "plates", "notes", "created_at")
+      .orderBy(sort, order).orderBy("id", "desc").offset(offset).limit(limit);
 
     res.json({ success: true, data: rows, total: parseInt(count), page: req.pagination.page, limit });
   } catch (err) { next(err); }
@@ -33,6 +34,7 @@ async function create(req, res, next) {
   try {
     await assertDepartmentAccess(req.user, req.body.dept);
     const [row] = await db("production").insert(req.body).returning("*");
+    publish("production-events", { type: "production.create", id: row.id, dept: row.dept, item_name: row.item_name });
     res.status(201).json({ success: true, data: row });
   } catch (err) { next(err); }
 }

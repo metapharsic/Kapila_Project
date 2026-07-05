@@ -1,0 +1,33 @@
+{"level":"WARN","timestamp":"2026-07-03T18:05:19.740Z","logger":"kafkajs","message":"KafkaJS v2.0.0 switched default partitioner. To retain the same partitioning behavior as in previous versions, create the producer with the option \"createPartitioner: Partitioners.LegacyPartitioner\". See the migration guide at https://kafka.js.org/docs/migration-guide-v2.0.0#producer-new-default-partitioner for details. Silence this warning by setting the environment variable \"KAFKAJS_NO_PARTITIONER_WARNING=1\""}
+Kapila backend running on http://localhost:3001
+✅ DB schema up to date
+✅ Gemini API ready (model: gemini-3.5-flash)
+(node:34376) TimeoutNegativeWarning: -1783101920312 is a negative number.
+Timeout duration was set to 1.
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"level":"INFO","timestamp":"2026-07-03T18:05:20.323Z","logger":"kafkajs","message":"[Consumer] Starting","groupId":"kapila-event-log"}
+{"level":"INFO","timestamp":"2026-07-03T18:05:45.180Z","logger":"kafkajs","message":"[ConsumerGroup] Consumer has joined the group","groupId":"kapila-event-log","memberId":"kapila-backend-consumer-0c4b3f8a-0103-41a4-a79e-2ea3db2dfb74","leaderId":"kapila-backend-consumer-0c4b3f8a-0103-41a4-a79e-2ea3db2dfb74","isLeader":true,"memberAssignment":{"stock-events":[0],"indent-events":[0],"issuance-events":[0]},"groupProtocol":"RoundRobinAssigner","duration":24856}
+[KafkaConsumer] listening on: stock-events, indent-events, issuance-events
+[2026-07-03T18:25:34.405Z] [PID: 34376] [32m[NODE-CRON][32m [33m[WARN][0m missed execution at Fri Jul 03 2026 23:55:00 GMT+0530 (India Standard Time)! Possible blocking IO or high CPU user at the same process used by node-cron.
+{"level":"WARN","timestamp":"2026-07-03T18:25:34.432Z","logger":"kafkajs","message":"[RequestQueue] Response without match","clientId":"kapila-backend-consumer","broker":"localhost:9092","correlationId":220}
+{"level":"ERROR","timestamp":"2026-07-03T18:25:39.746Z","logger":"kafkajs","message":"[Connection] Response Heartbeat(key: 12, version: 3)","broker":"localhost:9092","clientId":"kapila-backend-consumer","error":"The coordinator is not aware of this member","correlationId":234,"size":10}
+{"level":"ERROR","timestamp":"2026-07-03T18:25:39.747Z","logger":"kafkajs","message":"[Connection] Response Heartbeat(key: 12, version: 3)","broker":"localhost:9092","clientId":"kapila-backend-consumer","error":"The coordinator is not aware of this member","correlationId":235,"size":10}
+{"level":"ERROR","timestamp":"2026-07-03T18:25:39.748Z","logger":"kafkajs","message":"[Connection] Response Heartbeat(key: 12, version: 3)","broker":"localhost:9092","clientId":"kapila-backend-consumer","error":"The coordinator is not aware of this member","correlationId":236,"size":10}
+{"level":"ERROR","timestamp":"2026-07-03T18:25:39.748Z","logger":"kafkajs","message":"[Runner] The coordinator is not aware of this member, re-joining the group","groupId":"kapila-event-log","memberId":"kapila-backend-consumer-0c4b3f8a-0103-41a4-a79e-2ea3db2dfb74","error":"The coordinator is not aware of this member"}
+{"level":"INFO","timestamp":"2026-07-03T18:25:42.778Z","logger":"kafkajs","message":"[ConsumerGroup] Consumer has joined the group","groupId":"kapila-event-log","memberId":"kapila-backend-consumer-a7d31ff2-b264-4850-8599-48ff7d7a5b61","leaderId":"kapila-backend-consumer-a7d31ff2-b264-4850-8599-48ff7d7a5b61","isLeader":true,"memberAssignment":{"stock-events":[0],"indent-events":[0],"issuance-events":[0]},"groupProtocol":"RoundRobinAssigner","duration":3029}
+[2026-07-03T18:30:33.626Z] [PID: 34376] [32m[NODE-CRON][32m [33m[WARN][0m missed execution at Sat Jul 04 2026 00:00:00 GMT+0530 (India Standard Time)! Possible blocking IO or high CPU user at the same process used by node-cron.
+[2026-07-03T18:30:33.628Z] [PID: 34376] [32m[NODE-CRON][32m [33m[WARN][0m missed execution at Sat Jul 04 2026 00:00:00 GMT+0530 (India Standard Time)! Possible blocking IO or high CPU user at the same process used by node-cron.
+[2026-07-03T18:30:33.630Z] [PID: 34376] [32m[NODE-CRON][32m [33m[WARN][0m missed execution at Sat Jul 04 2026 00:00:00 GMT+0530 (India Standard Time)! Possible blocking IO or high CPU user at the same process used by node-cron.
+{"level":"WARN","timestamp":"2026-07-03T18:30:33.636Z","logger":"kafkajs","message":"[RequestQueue] Response without match","clientId":"kapila-backend-consumer","broker":"localhost:9092","correlationId":262}
+Error: Invalid refresh token.
+    at rotateRefreshToken (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\services\authService.js:63:25)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async refresh (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\controllers\authController.js:53:20) {
+  status: 401
+}
+{"level":"ERROR","timestamp":"2026-07-03T18:30:38.977Z","logger":"kafkajs","message":"[Connection] Response Heartbeat(key: 12, version: 3)","broker":"localhost:9092","clientId":"kapila-backend-consumer","error":"The coordinator is not aware of this member","correlationId":284,"size":10}
+{"level":"ERROR","timestamp":"2026-07-03T18:30:38.977Z","logger":"kafkajs","message":"[Connection] Response Heartbeat(key: 12, version: 3)","broker":"localhost:9092","clientId":"kapila-backend-consumer","error":"The coordinator is not aware of this member","correlationId":285,"size":10}
+{"level":"ERROR","timestamp":"2026-07-03T18:30:38.978Z","logger":"kafkajs","message":"[Connection] Response Heartbeat(key: 12, version: 3)","broker":"localhost:9092","clientId":"kapila-backend-consumer","error":"The coordinator is not aware of this member","correlationId":286,"size":10}
+{"level":"ERROR","timestamp":"2026-07-03T18:30:38.978Z","logger":"kafkajs","message":"[Runner] The coordinator is not aware of this member, re-joining the group","groupId":"kapila-event-log","memberId":"kapila-backend-consumer-a7d31ff2-b264-4850-8599-48ff7d7a5b61","error":"The coordinator is not aware of this member"}
+{"level":"INFO","timestamp":"2026-07-03T18:30:42.013Z","logger":"kafkajs","message":"[ConsumerGroup] Consumer has joined the group","groupId":"kapila-event-log","memberId":"kapila-backend-consumer-5eb95960-d651-4856-b07a-5c4d9ecd6e83","leaderId":"kapila-backend-consumer-5eb95960-d651-4856-b07a-5c4d9ecd6e83","isLeader":true,"memberAssignment":{"stock-events":[0],"indent-events":[0],"issuance-events":[0]},"groupProtocol":"RoundRobinAssigner","duration":3035}
+[CRON] Stale indent escalation: 0 SM notice(s), 5 Admin escalation(s).

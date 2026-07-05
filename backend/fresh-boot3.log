@@ -1,0 +1,66 @@
+{"level":"WARN","timestamp":"2026-07-03T17:52:54.129Z","logger":"kafkajs","message":"KafkaJS v2.0.0 switched default partitioner. To retain the same partitioning behavior as in previous versions, create the producer with the option \"createPartitioner: Partitioners.LegacyPartitioner\". See the migration guide at https://kafka.js.org/docs/migration-guide-v2.0.0#producer-new-default-partitioner for details. Silence this warning by setting the environment variable \"KAFKAJS_NO_PARTITIONER_WARNING=1\""}
+Kapila backend running on http://localhost:3001
+✅ DB schema up to date
+✅ Gemini API ready (model: gemini-3.5-flash)
+(node:11984) TimeoutNegativeWarning: -1783101174624 is a negative number.
+Timeout duration was set to 1.
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"level":"INFO","timestamp":"2026-07-03T17:52:54.633Z","logger":"kafkajs","message":"[Consumer] Starting","groupId":"kapila-event-log"}
+{"level":"INFO","timestamp":"2026-07-03T17:53:18.722Z","logger":"kafkajs","message":"[ConsumerGroup] Consumer has joined the group","groupId":"kapila-event-log","memberId":"kapila-backend-consumer-3be256bb-1abf-442d-a295-16e8b6c07649","leaderId":"kapila-backend-consumer-3be256bb-1abf-442d-a295-16e8b6c07649","isLeader":true,"memberAssignment":{"stock-events":[0],"indent-events":[0],"issuance-events":[0]},"groupProtocol":"RoundRobinAssigner","duration":24089}
+[KafkaConsumer] listening on: stock-events, indent-events, issuance-events
+error: select "ii"."name", "ii"."unit", "ii"."item_code", avg("ii"."qty") as "avg_qty", count("distinct i"."id") as "occurrence_count", max("i"."date") as "last_ordered_date", AVG(CASE WHEN i.date >= (DATE($1) - INTERVAL '1 day' * $2) THEN ii.qty END) AS recent_avg, AVG(CASE WHEN i.date < (DATE($3) - INTERVAL '1 day' * $4) THEN ii.qty END) AS older_avg from "indent_items" as "ii" inner join "indents" as "i" on "ii"."indent_id" = "i"."id" where LOWER(i.dept) = LOWER($5) and EXTRACT(DOW FROM i.date) = EXTRACT(DOW FROM DATE($6)) and i.date >= (DATE($7) - INTERVAL '1 day' * $8)::date and i.date < DATE($9) and "i"."status" != $10 group by "ii"."name", "ii"."unit", "ii"."item_code" - missing FROM-clause entry for table "distinct i"
+    at parseErrorMessage (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\node_modules\pg-protocol\dist\parser.js:305:11)
+    at Parser.handlePacket (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\node_modules\pg-protocol\dist\parser.js:143:27)
+    at Parser.parse (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\node_modules\pg-protocol\dist\parser.js:37:38)
+    at Socket.<anonymous> (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\node_modules\pg-protocol\dist\index.js:11:42)
+    at Socket.emit (node:events:508:20)
+    at addChunk (node:internal/streams/readable:564:12)
+    at readableAddChunkPushByteMode (node:internal/streams/readable:515:3)
+    at Readable.push (node:internal/streams/readable:395:5)
+    at TCP.onStreamRead (node:internal/stream_base_commons:189:23) {
+  length: 121,
+  severity: 'ERROR',
+  code: '42P01',
+  detail: undefined,
+  hint: undefined,
+  position: '88',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'parse_relation.c',
+  line: '3761',
+  routine: 'errorMissingRTE'
+}
+error: select "ii"."name", "ii"."unit", "ii"."item_code", avg("ii"."qty") as "avg_qty", count("distinct i"."id") as "occurrence_count", max("i"."date") as "last_ordered_date", AVG(CASE WHEN i.date >= (DATE($1) - INTERVAL '1 day' * $2) THEN ii.qty END) AS recent_avg, AVG(CASE WHEN i.date < (DATE($3) - INTERVAL '1 day' * $4) THEN ii.qty END) AS older_avg from "indent_items" as "ii" inner join "indents" as "i" on "ii"."indent_id" = "i"."id" where LOWER(i.dept) = LOWER($5) and EXTRACT(DOW FROM i.date) = EXTRACT(DOW FROM DATE($6)) and i.date >= (DATE($7) - INTERVAL '1 day' * $8)::date and i.date < DATE($9) and "i"."status" != $10 group by "ii"."name", "ii"."unit", "ii"."item_code" - missing FROM-clause entry for table "distinct i"
+    at parseErrorMessage (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\node_modules\pg-protocol\dist\parser.js:305:11)
+    at Parser.handlePacket (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\node_modules\pg-protocol\dist\parser.js:143:27)
+    at Parser.parse (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\node_modules\pg-protocol\dist\parser.js:37:38)
+    at Socket.<anonymous> (C:\Project\Kapila_Project-main\Kapila_Project-main\backend\node_modules\pg-protocol\dist\index.js:11:42)
+    at Socket.emit (node:events:508:20)
+    at addChunk (node:internal/streams/readable:564:12)
+    at readableAddChunkPushByteMode (node:internal/streams/readable:515:3)
+    at Readable.push (node:internal/streams/readable:395:5)
+    at TCP.onStreamRead (node:internal/stream_base_commons:189:23) {
+  length: 121,
+  severity: 'ERROR',
+  code: '42P01',
+  detail: undefined,
+  hint: undefined,
+  position: '88',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'parse_relation.c',
+  line: '3761',
+  routine: 'errorMissingRTE'
+}

@@ -1,76 +1,86 @@
 const db = require("../db");
+const { normalizeUnit, CANONICAL_UNITS, getConversionMultiplier } = require("../utils/units");
+const { auditLog } = require("../services/auditService");
+const { sendNotification } = require("./notificationController");
+const { publish } = require("../services/kafkaProducer");
+
+// Admin gets pinged the moment a store-manager-level actor makes a large
+// adjustment/delete — SM is never blocked, but every footstep is watched.
+const ADJUSTMENT_ALERT_QTY = 50;
+async function alertAdminIfLarge(req, action, item, delta) {
+  if (Math.abs(delta) < ADJUSTMENT_ALERT_QTY) return;
+  const adminRole = await db("roles").where({ key: "admin" }).first();
+  if (!adminRole) return;
+  await sendNotification({
+    recipient_role_id: adminRole.id,
+    title: `Large Stock ${action}`,
+    message: `${req.user?.name || "A user"} ${action.toLowerCase()}d ${Math.abs(delta)} ${item.unit || ""} of ${item.name} (${item.item_code}).`,
+    type: "stock_threshold",
+    severity: "warning",
+    metadata: { item_code: item.item_code, delta },
+  });
+}
 
 // GET /api/stock
 // Query params: name, unit, date_from, date_to, low_stock, q (full-text), page, limit, sort, order
 async function list(req, res, next) {
   try {
-    const { name, unit, date_from, date_to, low_stock, q, supplier, expiry_status, active_only } = req.query;
+    const { name, unit, date_from, date_to, low_stock, q, supplier, expiry_status, active_only, category } = req.query;
     const { offset, limit, sort, order } = req.pagination;
 
-    let query = db("stock").select(
-      "id", "name", "qty", "remaining", "unit", "date", "created_at", "price", "supplier", "expiry_date", "min_alert_qty", "item_code",
-      db.raw("ROUND((remaining / NULLIF(qty, 0) * 100)::numeric, 1) AS pct_remaining")
-    );
-
-    if (name) {
-      query.where((qb) => {
-        qb.whereILike("name", `%${name}%`).orWhereILike("supplier", `%${name}%`);
-      });
-    }
-    if (unit)      query.where("unit", unit);
-    if (date_from) query.where("date", ">=", date_from);
-    if (date_to)   query.where("date", "<=", date_to);
-    if (low_stock === "true") query.whereRaw("remaining <= COALESCE(min_alert_qty, qty * 0.25)");
-    if (active_only === "true") query.where("remaining", ">", 0);
-    if (supplier)  query.where("supplier", supplier);
-    
-    if (expiry_status) {
-      const todayStr = new Date().toISOString().slice(0, 10);
-      if (expiry_status === "expired") {
-        query.where("expiry_date", "<", todayStr);
-      } else if (expiry_status === "expiring") {
-        const soon = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
-        query.whereBetween("expiry_date", [todayStr, soon]);
-      } else if (expiry_status === "fresh") {
-        query.where("expiry_date", ">", new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
+    const applyFilters = (qb) => {
+      if (name) {
+        qb.where((inner) => {
+          inner.whereILike("name", `%${name}%`).orWhereILike("supplier", `%${name}%`);
+        });
       }
-    }
+      if (unit)      qb.where("unit", unit);
+      if (date_from) qb.where("date", ">=", date_from);
+      if (date_to)   qb.where("date", "<=", date_to);
+      if (low_stock === "true") qb.whereRaw("remaining <= COALESCE(min_alert_qty, qty * 0.25)");
+      if (active_only === "true") qb.where("remaining", ">", 0);
+      if (supplier)  qb.where("supplier", supplier);
+      if (category)  qb.where("category", category);
+      if (expiry_status) {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        if (expiry_status === "expired") {
+          qb.where("expiry_date", "<", todayStr);
+        } else if (expiry_status === "expiring") {
+          const soon = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+          qb.whereBetween("expiry_date", [todayStr, soon]);
+        } else if (expiry_status === "fresh") {
+          qb.where("expiry_date", ">", new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
+        }
+      }
+      if (q) {
+        qb.where((inner) => {
+          inner.whereILike("name", `%${q}%`)
+               .orWhereILike("supplier", `%${q}%`)
+               .orWhereILike("item_code", `%${q}%`);
+        });
+      }
+    };
+
+    let query = db("stock").select(
+      "id", "name", "qty", "remaining", "unit", "date", "created_at", "price", "supplier", "expiry_date", "min_alert_qty", "item_code", "category",
+      db.raw("ROUND((remaining / NULLIF(qty, 0) * 100)::numeric, 1) AS pct_remaining")
+    ).modify(applyFilters);
 
     if (q) {
-      query.whereRaw("search_vec @@ plainto_tsquery('english', ?)", [q]);
-      query.orderByRaw("ts_rank(search_vec, plainto_tsquery('english', ?)) DESC", [q]);
+      query.orderBy([
+        { column: sort, order },
+        { column: "id", order: "desc" }
+      ]);
     } else {
-      query.orderBy(sort, order);
+      query.orderBy([
+        { column: sort, order },
+        { column: "id", order: "desc" }
+      ]);
     }
 
-    const [{ count }] = await db("stock").count("id as count")
-      .modify((qb) => {
-        if (name) {
-          qb.where((inner) => {
-            inner.whereILike("name", `%${name}%`).orWhereILike("supplier", `%${name}%`);
-          });
-        }
-        if (unit)      qb.where("unit", unit);
-        if (date_from) qb.where("date", ">=", date_from);
-        if (date_to)   qb.where("date", "<=", date_to);
-        if (low_stock === "true") qb.whereRaw("remaining <= COALESCE(min_alert_qty, qty * 0.25)");
-        if (active_only === "true") qb.where("remaining", ">", 0);
-        if (supplier)  qb.where("supplier", supplier);
-        if (expiry_status) {
-          const todayStr = new Date().toISOString().slice(0, 10);
-          if (expiry_status === "expired") {
-            qb.where("expiry_date", "<", todayStr);
-          } else if (expiry_status === "expiring") {
-            const soon = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
-            qb.whereBetween("expiry_date", [todayStr, soon]);
-          } else if (expiry_status === "fresh") {
-            qb.where("expiry_date", ">", new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
-          }
-        }
-        if (q)         qb.whereRaw("search_vec @@ plainto_tsquery('english', ?)", [q]);
-      });
+    const [{ count }] = await db("stock").count("id as count").modify(applyFilters);
 
-    const [stats] = await db("stock").select(
+    const [stats] = await db("stock").modify(applyFilters).select(
       db.raw("COALESCE(SUM(qty * price), 0) AS total_spend"),
       db.raw("COALESCE(SUM(remaining * price), 0) AS store_value"),
       db.raw("COALESCE(SUM(remaining * price) FILTER (WHERE remaining <= COALESCE(min_alert_qty, qty * 0.25)), 0) AS low_stock_value")
@@ -95,8 +105,8 @@ async function list(req, res, next) {
 // POST /api/stock
 async function create(req, res, next) {
   try {
-    const { name, qty, unit, date, price, supplier, expiry_date, min_alert_qty } = req.body;
-    
+    const { name, qty, unit, date, price, supplier, expiry_date, min_alert_qty, category } = req.body;
+
     // Check if item name already has an item_code
     let item_code;
     const existing = await db("stock")
@@ -123,9 +133,12 @@ async function create(req, res, next) {
     }
 
     const [row] = await db("stock").insert({
-      name, qty, remaining: qty, unit, date, price, supplier, expiry_date, min_alert_qty, item_code
+      name, qty, remaining: qty, unit, date, price, supplier, expiry_date, min_alert_qty, item_code, category: category || null
     }).returning("*");
-    
+
+    await auditLog(req, { action: "stock.create", resource: "stock", resourceId: row.id, after: row });
+    publish("stock-events", { type: "stock.create", id: row.id, item_code: row.item_code, qty: row.qty });
+
     res.status(201).json({ success: true, data: row });
   } catch (err) { next(err); }
 }
@@ -133,13 +146,18 @@ async function create(req, res, next) {
 // PATCH /api/stock/:id
 async function update(req, res, next) {
   try {
-    const { remaining, min_alert_qty, reason, notes } = req.body;
-    
+    const { remaining, min_alert_qty, reason, notes, name, unit, price, item_code, category } = req.body;
+
     const current = await db("stock").where("id", req.params.id).first();
     if (!current) return res.status(404).json({ success: false, error: "Not found" });
 
     const updates = {};
     if (min_alert_qty !== undefined) updates.min_alert_qty = min_alert_qty === null ? null : Math.max(0, parseFloat(min_alert_qty));
+    if (name !== undefined) updates.name = name;
+    if (unit !== undefined) updates.unit = unit;
+    if (price !== undefined) updates.price = parseFloat(price) || 0;
+    if (item_code !== undefined) updates.item_code = item_code;
+    if (category !== undefined) updates.category = category || null;
     
     let delta = 0;
     if (remaining !== undefined) {
@@ -165,6 +183,10 @@ async function update(req, res, next) {
       return updatedRow;
     });
 
+    await auditLog(req, { action: "stock.edit", resource: "stock", resourceId: row.id, before: current, after: row });
+    publish("stock-events", { type: "stock.edit", id: row.id, item_code: row.item_code, delta });
+    if (delta !== 0) await alertAdminIfLarge(req, "Adjust", row, delta);
+
     res.json({ success: true, data: row });
   } catch (err) { next(err); }
 }
@@ -172,8 +194,17 @@ async function update(req, res, next) {
 // DELETE /api/stock/:id
 async function remove(req, res, next) {
   try {
+    const { reason } = req.body || {};
+    const existing = await db("stock").where("id", req.params.id).first();
+    if (!existing) return res.status(404).json({ success: false, error: "Not found" });
+
     const deleted = await db("stock").where("id", req.params.id).delete();
     if (!deleted) return res.status(404).json({ success: false, error: "Not found" });
+
+    await auditLog(req, { action: "stock.delete", resource: "stock", resourceId: existing.id, before: existing, metadata: reason ? { reason } : null });
+    publish("stock-events", { type: "stock.delete", id: existing.id, item_code: existing.item_code });
+    await alertAdminIfLarge(req, "Delete", existing, parseFloat(existing.remaining) || 0);
+
     res.json({ success: true });
   } catch (err) { next(err); }
 }
@@ -184,17 +215,17 @@ async function getLedger(req, res, next) {
     const { offset = 0, limit = 50 } = req.pagination || { offset: 0, limit: 50 };
 
     const purchases = db("stock")
-      .select("date", "name", db.raw("'Purchase' as type"), "qty", "price", "supplier as detail", "created_at", "item_code");
+      .select("date", "name", db.raw("'Purchase' as type"), "qty", "unit", "price", "supplier as detail", "created_at", "item_code");
       
     const issuances = db("issuance_items")
       .join("issuances", "issuances.id", "issuance_items.issuance_id")
-      .select("issuances.date", "issuance_items.name", db.raw("'Issue' as type"), "issuance_items.issued as qty", db.raw("NULL::numeric as price"), "issuances.dept as detail", "issuances.created_at", "issuance_items.item_code");
+      .select("issuances.date", "issuance_items.name", db.raw("'Issue' as type"), "issuance_items.issued as qty", "issuance_items.unit", db.raw("NULL::numeric as price"), "issuances.dept as detail", "issuances.created_at", "issuance_items.item_code");
       
-    const distinctStock = db("stock").select("name", "item_code").distinctOn("name").as("ds");
+    const distinctStock = db("stock").select("name", "item_code", "unit").distinctOn("name").as("ds");
 
     const leftovers = db("leftovers")
       .leftJoin(distinctStock, db.raw("LOWER(leftovers.item)"), db.raw("LOWER(ds.name)"))
-      .select("leftovers.date", "leftovers.item as name", db.raw("'Leftover' as type"), "leftovers.qty", db.raw("NULL::numeric as price"), "leftovers.dept as detail", "leftovers.created_at", "ds.item_code");
+      .select("leftovers.date", "leftovers.item as name", db.raw("'Leftover' as type"), "leftovers.qty", "ds.unit", db.raw("NULL::numeric as price"), "leftovers.dept as detail", "leftovers.created_at", "ds.item_code");
 
     const adjustments = db("stock_adjustments")
       .join("stock", "stock.id", "stock_adjustments.stock_id")
@@ -203,6 +234,7 @@ async function getLedger(req, res, next) {
         "stock.name",
         db.raw("'Adjustment' as type"),
         "stock_adjustments.qty",
+        "stock.unit",
         db.raw("NULL::numeric as price"),
         db.raw("CONCAT(stock_adjustments.reason, ' (', COALESCE(stock_adjustments.notes, 'No details'), ')') as detail"),
         "stock_adjustments.created_at",
@@ -212,7 +244,11 @@ async function getLedger(req, res, next) {
     const [pList, iList, lList, aList] = await Promise.all([purchases, issuances, leftovers, adjustments]);
 
     const ledger = [...pList, ...iList, ...lList, ...aList]
-      .sort((a, b) => new Date(b.created_at || b.date) - new Date(a.created_at || a.date));
+      .sort((a, b) => {
+        const diff = new Date(b.created_at || b.date) - new Date(a.created_at || a.date);
+        if (diff !== 0) return diff;
+        return (a.item_code || "").localeCompare(b.item_code || "");
+      });
 
     const total = ledger.length;
     const paginated = ledger.slice(offset, offset + limit);
@@ -349,57 +385,78 @@ async function reconcile(req, res, next) {
 }
 
 // GET /api/stock/available
+// Query: names=comma list (legacy) and/or codes=comma list (preferred).
+// Returns a flat map keyed BOTH by lowercased name AND by item_code, each entry
+// { available, price, name, unit, item_code }. item_code keys are the reliable
+// join for issuance — names drift (OCR "BAKING" vs stock "Baking Powder").
 async function getAvailableStock(req, res, next) {
   try {
-    const { names } = req.query;
-    let namesList = null;
-    if (names) {
-      namesList = Array.isArray(names)
-        ? names
-        : names.split(",").map((n) => n.trim());
-    }
+    const { names, codes } = req.query;
+    const toList = (v) => (v ? (Array.isArray(v) ? v : v.split(",").map((x) => x.trim())).filter(Boolean) : null);
+    const namesList = toList(names);
+    const codesList = toList(codes);
 
-    // Sum remaining qty per item name
-    let qtyQuery = db("stock").select("name").sum("remaining as available").groupBy("name");
-    if (namesList) {
-      qtyQuery = qtyQuery.whereIn(db.raw("LOWER(name)"), namesList.map((n) => n.toLowerCase()));
-    }
-    const qtyRows = await qtyQuery;
+    // Build a WHERE that matches either the requested names OR the requested codes.
+    const scope = (qb) => {
+      if (!namesList && !codesList) return; // no filter → all stock
+      qb.where((w) => {
+        if (namesList) w.orWhereIn(db.raw("LOWER(name)"), namesList.map((n) => n.toLowerCase()));
+        if (codesList) w.orWhereIn("item_code", codesList);
+      });
+    };
 
-    // Get latest price for each item (most recent batch with remaining > 0, else any)
-    let priceQuery = db("stock")
-      .select("name", "price", "date", "created_at", "remaining")
+    // Sum remaining qty grouped by item_code + name (so we can key by both)
+    const qtyRows = await db("stock")
+      .select("item_code", "name")
+      .sum("remaining as available")
+      .modify(scope)
+      .groupBy("item_code", "name");
+
+    // Latest batch per item for price + unit (prefer active batches, then recent)
+    const detailRows = await db("stock")
+      .select("item_code", "name", "price", "unit", "date", "created_at", "remaining")
+      .modify(scope)
       .orderBy("date", "desc")
       .orderBy("created_at", "desc");
-    if (namesList) {
-      priceQuery = priceQuery.whereIn(db.raw("LOWER(name)"), namesList.map((n) => n.toLowerCase()));
-    }
-    const priceRows = await priceQuery;
 
-    // For each item name, pick best price: prefer active batches, then most recent
-    const priceMap = {};
-    priceRows.forEach((r) => {
-      const key = r.name.toLowerCase();
-      if (!priceMap[key]) {
-        priceMap[key] = { price: parseFloat(r.price) || 0, hasActive: parseFloat(r.remaining) > 0 };
-      } else {
-        const currentHasActive = priceMap[key].hasActive;
-        const rowHasActive = parseFloat(r.remaining) > 0;
-        // Replace if: new row is active and current isn't, OR both same activity and new has price
-        if ((!currentHasActive && rowHasActive) || (currentHasActive === rowHasActive && parseFloat(r.price) > 0 && priceMap[key].price === 0)) {
-          priceMap[key] = { price: parseFloat(r.price) || 0, hasActive: rowHasActive };
-        }
+    // Best detail (price+unit) per item_code and per name
+    const bestBy = {};
+    const consider = (key, r) => {
+      if (!key) return;
+      const rowHasActive = parseFloat(r.remaining) > 0;
+      const cur = bestBy[key];
+      if (!cur) {
+        bestBy[key] = { price: parseFloat(r.price) || 0, unit: r.unit || "kg", hasActive: rowHasActive };
+      } else if ((!cur.hasActive && rowHasActive) || (cur.hasActive === rowHasActive && parseFloat(r.price) > 0 && cur.price === 0)) {
+        bestBy[key] = { price: parseFloat(r.price) || 0, unit: r.unit || "kg", hasActive: rowHasActive };
       }
+    };
+    detailRows.forEach((r) => {
+      consider(r.item_code, r);
+      consider(r.name.toLowerCase(), r);
+    });
+
+    // Sum available per item_code and per name (a name/code may span batches)
+    const availByCode = {};
+    const availByName = {};
+    qtyRows.forEach((r) => {
+      if (r.item_code) availByCode[r.item_code] = (availByCode[r.item_code] || 0) + parseFloat(r.available || 0);
+      availByName[r.name.toLowerCase()] = (availByName[r.name.toLowerCase()] || 0) + parseFloat(r.available || 0);
     });
 
     const formatted = {};
     qtyRows.forEach((r) => {
-      const key = r.name.toLowerCase();
-      formatted[key] = {
-        available: parseFloat(r.available || 0),
-        price: priceMap[key]?.price || 0,
+      const nameKey = r.name.toLowerCase();
+      const entry = (key, available) => ({
+        available,
+        price: bestBy[key]?.price || 0,
+        unit: bestBy[key]?.unit || "kg",
         name: r.name,
-      };
+        item_code: r.item_code,
+      });
+      // key by name (legacy) and by item_code (preferred)
+      formatted[nameKey] = entry(nameKey, availByName[nameKey]);
+      if (r.item_code) formatted[r.item_code] = entry(r.item_code, availByCode[r.item_code]);
     });
 
     res.json({ success: true, data: formatted });
@@ -408,5 +465,165 @@ async function getAvailableStock(req, res, next) {
   }
 }
 
+async function getSupplierRates(req, res, next) {
+  try {
+    const { item } = req.query;
+    if (!item) return res.json({ success: true, data: [] });
 
-module.exports = { list, create, update, remove, getLedger, getInsights, reconcile, getAvailableStock };
+    // Fetch the latest prices for each supplier for the given item name
+    const rates = await db("stock")
+      .select("supplier", "supplier_id")
+      .max("price as price")
+      .max("date as last_date")
+      .whereILike("name", item)
+      .whereNotNull("supplier")
+      .groupBy("supplier", "supplier_id")
+      .orderBy("price", "asc");
+
+    res.json({ success: true, data: rates });
+  } catch (err) { next(err); }
+}
+
+// PATCH /api/stock/unit  — correct an item's base unit in one shot.
+// Body: { item_code, unit }. Updates EVERY stock batch for that item_code so
+// availability + issuance immediately speak the corrected unit. This is a label
+// correction (e.g. import guessed "kg" but item is really "pcs"); quantities are
+// left as-is. (reorder_points has no unit column, so nothing to sync there.)
+async function updateItemUnit(req, res, next) {
+  try {
+    const { item_code } = req.body;
+    const unit = normalizeUnit(req.body.unit);
+
+    if (!item_code) return res.status(400).json({ success: false, error: "item_code is required." });
+    if (!CANONICAL_UNITS.includes(unit)) {
+      return res.status(400).json({ success: false, error: `Invalid unit. Allowed: ${CANONICAL_UNITS.join(", ")}` });
+    }
+
+    const batches = await db("stock").where("item_code", item_code);
+    if (batches.length === 0) return res.status(404).json({ success: false, error: `No stock found for item_code '${item_code}'.` });
+
+    const oldUnit = batches[0].unit;
+    // Dimensionally-compatible swap (kg<->g, L<->ml, dozen/box<->pcs) — rescale
+    // qty/remaining/price so real-world value survives the relabel. A true
+    // mislabel fix across incompatible dimensions (e.g. kg -> pcs) has no
+    // multiplier, so those stay label-only as before.
+    const multiplier = getConversionMultiplier(oldUnit, unit);
+
+    await db.transaction(async (trx) => {
+      for (const batch of batches) {
+        if (multiplier !== null && multiplier !== 1) {
+          await trx("stock").where("id", batch.id).update({
+            unit,
+            qty: parseFloat(batch.qty) * multiplier,
+            remaining: parseFloat(batch.remaining) * multiplier,
+            price: batch.price != null ? parseFloat(batch.price) / multiplier : batch.price,
+          });
+        } else {
+          await trx("stock").where("id", batch.id).update({ unit });
+        }
+      }
+    });
+
+    const row = await db("stock").where("item_code", item_code).first();
+    publish("stock-events", { type: "stock.unit_change", item_code, old_unit: oldUnit, new_unit: unit, rescaled: multiplier !== null && multiplier !== 1 });
+    res.json({ success: true, data: { item_code, unit, name: row ? row.name : null, batches_updated: batches.length, rescaled: multiplier !== null && multiplier !== 1 } });
+  } catch (err) { next(err); }
+}
+
+// POST /api/stock/alias  — teach a scanned/misspelled name → real stock item.
+// Called when a store manager corrects an OCR mismatch in the indent/issuance
+// review screen. Written once here, every future scan of that same spelling
+// auto-matches via fuzzyMatchStock's alias lookup (services/fuzzyMatch.js) —
+// the store manager never has to fix the same item twice.
+async function createAlias(req, res, next) {
+  try {
+    const { alias, item_code } = req.body;
+    if (!alias || !alias.trim() || !item_code) {
+      return res.status(400).json({ success: false, error: "alias and item_code are required." });
+    }
+
+    const stockItem = await db("stock").where("item_code", item_code).first();
+    if (!stockItem) return res.status(404).json({ success: false, error: `No stock item found for item_code '${item_code}'.` });
+
+    const [row] = await db("stock_aliases")
+      .insert({
+        alias: alias.trim(),
+        item_code,
+        canonical_name: stockItem.name,
+        created_by: req.user?.name || "system",
+      })
+      .onConflict("alias")
+      .merge(["item_code", "canonical_name", "created_by"])
+      .returning("*");
+
+    await auditLog(req, { action: "stock.alias_taught", resource: "stock_aliases", resourceId: row.id, after: row });
+
+    res.status(201).json({ success: true, data: row });
+  } catch (err) { next(err); }
+}
+
+async function searchNLP(req, res, next) {
+  try {
+    const { query } = req.body;
+    if (!query || !query.trim()) {
+      return res.status(400).json({ success: false, error: "Query is required." });
+    }
+
+    const { parseNLStockQuery } = require("../services/localAI");
+    const filters = await parseNLStockQuery(query);
+
+    const qb = db("stock");
+
+    if (filters.name) {
+      qb.where("name", "ilike", `%${filters.name}%`);
+    }
+    if (filters.category) {
+      qb.where("category", "ilike", `%${filters.category}%`);
+    }
+    if (filters.minQty !== undefined && filters.minQty !== null) {
+      qb.where("remaining", ">=", filters.minQty);
+    }
+    if (filters.maxQty !== undefined && filters.maxQty !== null) {
+      qb.where("remaining", "<=", filters.maxQty);
+    }
+    if (filters.expiringWithinDays !== undefined && filters.expiringWithinDays !== null) {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const soon = new Date(Date.now() + filters.expiringWithinDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      qb.whereBetween("expiry_date", [todayStr, soon]);
+    }
+
+    const results = await qb.select("*").orderBy("name", "asc").limit(100);
+    res.json({ success: true, filters, data: results });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getSubstituteRecommendation(req, res, next) {
+  try {
+    const { name } = req.query;
+    if (!name) {
+      return res.status(400).json({ success: false, error: "Item name is required." });
+    }
+
+    const item = await db("stock").whereRaw("LOWER(name) = LOWER(?)", [name.trim()]).first();
+    const category = item?.category;
+
+    const qb = db("stock").where("remaining", ">", 0).distinct("name", "item_code", "unit", "price");
+    if (category) {
+      qb.where("category", category);
+    }
+    const candidates = await qb;
+
+    const filteredCandidates = candidates.filter(c => c.name.toLowerCase() !== name.trim().toLowerCase());
+
+    const { getAISubstitute } = require("../services/localAI");
+    const bestMatch = await getAISubstitute(name, filteredCandidates);
+
+    res.json({ success: true, substitute: bestMatch });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { list, create, update, remove, getLedger, getInsights, reconcile, getAvailableStock, getSupplierRates, updateItemUnit, createAlias, searchNLP, getSubstituteRecommendation };
