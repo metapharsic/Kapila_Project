@@ -2,44 +2,41 @@
 
 ## Project Identity
 - **Project:** Hotel Kapila Inventory Management System
-- **Stack:** React (Vite), Node.js/Express backend (planned), SQLite or PostgreSQL
-- **Current state:** Single-file MVP (`kapila_inventory.jsx`) — expanding into full modular architecture
+- **Stack:** React (Vite) frontend + Node.js/Express backend + PostgreSQL (Knex migrations), Kafka event bus
+- **Current state:** Fully scaffolded modular app — not an MVP anymore. Backend is real, not "planned".
 - **Style:** Dark theme UI, DM Serif Display + DM Sans fonts, gold accent `#e8a838`
 
-## Architecture (Target)
+## Architecture (actual, not target)
 ```
-kapila/
-├── frontend/          # React + Vite app
-│   ├── src/
-│   │   ├── components/    # Reusable UI (Btn, Card, Table, Input…)
-│   │   ├── screens/       # One folder per module
-│   │   ├── hooks/         # useStorage, useApi, useAuth…
-│   │   ├── context/       # AppContext, AuthContext
-│   │   ├── api/           # API client functions
-│   │   └── styles/        # COLORS, CSS constants
-│   └── public/
-├── backend/           # Express API server
-│   ├── routes/        # One file per domain
-│   ├── controllers/
-│   ├── models/        # DB models / queries
-│   ├── middleware/    # auth, validation, error handling
-│   └── db/            # migrations, seeds
-├── docs/              # All .md documentation
-└── AGENTS.md          # ← you are here
+Kapila_Project-main/
+├── frontend/src/
+│   ├── components/    # Reusable UI (Btn, Card, Table, Input, StockMaster/*…)
+│   ├── screens/       # One folder per module (Stock, Indent, Issuance, PurchaseOrders,
+│   │                    Suppliers, Approvals, GoodsReceipt, ReorderPoints, Reconciliation,
+│   │                    ProductionPlanner, ChefStats, UserManagement, AuditLogs, Reports…)
+│   ├── hooks/, context/ (AppContext, AuthContext), api/, styles/, utils/ (dates, units, poStatus)
+├── backend/
+│   ├── routes/, controllers/         # one pair per domain
+│   ├── services/                     # kafkaProducer/Consumer, reorderAutoPO, authService,
+│   │                                   localAI (Gemini OCR/voice/AI), whatsapp, auditService
+│   ├── cron/                         # anomalyDetector, approvalEscalation, staleIndentEscalation
+│   ├── middleware/                   # auth, validate (zod), authorize, paginate
+│   ├── db/migrations/                # Knex — 51+ migrations, source of truth for schema
+│   └── config/permissions.js         # role→permission matrix (admin/manager/store_manager/chef/employee)
+├── environment/        # env var docs + security findings (see this before touching .env)
+└── docs/               # architecture/database/security/workflows docs
 ```
 
-## Modules
-1. **Stock** — Incoming purchases from suppliers
-   - *Voice Capturing & OCR*: Multi-language speech recognition (Telugu `te-IN`, Hindi `hi-IN`, English `en-IN`, Tamil, Kannada, etc.) & receipt scans (Codex 3.5 Sonnet).
-   - *Alerts & POs*: WhatsApp PO generation (`https://wa.me/?text=...`) and clipboard copying for low stock items.
-   - *Supplier Comparisons*: Auto-ranking active supplier rates under item input to recommend the cheapest.
-   - *Expiry tracking*: Spoilage warning widget displaying items expiring in under 3 days.
-2. **Indent** — Department nightly material requests
-   - *Recipe Planner & Auto-Indent*: Scaled recipe-based portion calculator and historical weekday average trend recommendation engine.
-3. **Issuance** — Storekeeper issues goods, AI scan of paper forms
-4. **Production** — Plates/portions logged per department
-5. **Leftovers** — Unsold food carried forward
-6. **Dashboard** — Cross-module KPIs and alerts
+## Modules (as built)
+1. **Stock** — purchases, ledger (with running value), cost insights (category + monthly spend), reorder points, batch/FEFO deduction
+2. **Indent** — department material requests; high-value alert (admin+store_manager) on threshold breach; day-close WhatsApp digest
+3. **Issuance** — storekeeper issues goods, AI scan of paper forms, bulk issuance mode
+4. **Purchase Orders** — full CRUD + auto-draft (preview or instant) + approval routing; status/labels unified via `frontend/src/utils/poStatus.js` — always import that, never hardcode a status color/label
+5. **Approvals** — amount-tiered approval matrix (`approval_rules` table), WhatsApp approve/reject webhook
+6. **Notifications** — in-app (`notifications` table, `sendNotification()`), WhatsApp (Meta Graph API via `services/whatsapp.js`)
+7. **Production / Leftovers / Recipes / Chef Stats** — kitchen-side tracking
+8. **Reconciliation / Audit** — physical stock counts vs system, FIFO shrinkage adjustment
+9. **Dashboard** — cross-module KPIs, AI morning briefing, predictive reorder alerts, recent alerts widget
 
 ## Departments (fixed list)
 `TIFFINS | STAFF | SI-MEALS | NORTH INDIAN | CHAT & SOFTY | CHINESE & DOSA | MOCKTAILS & CONTINENTAL | RESTAURANT | ROOM SERVICE`
@@ -50,11 +47,14 @@ kapila/
 - No backwards-compat shims — just change the code
 - All monetary/qty values are `float`, dates are `YYYY-MM-DD` strings
 - `localStorage` keys are namespaced: `kapila_*`
-- API calls must include `x-api-key` header for Anthropic endpoints
 - Prefer editing existing files over creating new ones
+- PO status colors/labels: import from `frontend/src/utils/poStatus.js` — do not hardcode a new status→color map, that's exactly the mess that got unified
+- Kafka publish() is fail-safe by design — never make a mutation depend on Kafka succeeding; always keep the in-process fallback
 
-## Known Bugs
-- `handleScan` in IssuanceScreen (line 292) is missing `x-api-key` header → 401
+## Known Issues (real, current)
+- `frontend/src/api/client.js` sends an `x-api-key` header (`VITE_API_KEY`/`VITE_ANTHROPIC_API_KEY`) that **no backend route reads** — dead code. Never set `VITE_ANTHROPIC_API_KEY` in `frontend/.env`; it would bake a real secret into the public JS bundle for nothing. See `environment/security.md`.
+- Gemini API key is prone to hitting free-tier quota (429) — `services/localAI.js` falls back to Tesseract OCR / local regex parser automatically, so scans still work but degrade in accuracy. Check `environment/backend.env.example`.
+- `users.password_hash` is plaintext by design per current constraint — do not add hashing without a full migration plan (see `environment/database.md`).
 
 ## Store Manager Rule
 Never block store-manager speed with extra confirmations/permissions. Instead, log every
@@ -68,8 +68,9 @@ adjustments (`stockController.js:alertAdminIfLarge`). See
 cd frontend && npm run dev
 cd frontend && npm run build
 
-# Backend (when scaffolded)
-cd backend && npm run dev
+# Backend
+cd backend && npm run dev          # nodemon
+cd backend && npm run migrate      # Knex migrations
 ```
 
 ## Agents
@@ -138,7 +139,7 @@ Never say: 'Done', 'Complete', 'Implemented' Until: 1. Dependency analysis compl
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **Kapila_Project-main** (1796 symbols, 4088 relationships, 142 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **Kapila_Project-main** (2067 symbols, 5746 relationships, 164 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
 
