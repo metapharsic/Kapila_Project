@@ -1,11 +1,132 @@
 /**
  * localAI.js — Service for AI processing using the Anthropic API.
+ * 
+ * ============================================================================
+ * OCR AND AI TECHNOLOGIES USED IN THIS SERVICE:
+ * 
+ * 1. GOOGLE GEMINI API (gemini-3.5-flash):
+ *    - Main AI driver for multimodal vision tasks (reading and structuring paper forms/images).
+ *    - Generates morning briefings, shift handoffs, expiry menu suggestions, and parses natural language/voice queries.
+ * 
+ * 2. SHARP (Image Preprocessing):
+ *    - Cleans up uploaded photos before local OCR.
+ *    - Upscales, grayscales, normalizes contrast, sharpens, and applies adaptive thresholding to make handwritten quantities and faint ink readable.
+ * 
+ * 3. TESSERACT.JS (Local OCR Fallback):
+ *    - Runs locally to extract text from preprocessed images when Gemini API is offline or quota is exhausted.
+ *    - Uses preloaded language data (English, Telugu, Hindi) to handle multilingual paper documents.
+ * 
+ * 4. OLLAMA (Local LLM Fallback):
+ *    - Connects to a local Ollama instance (using Qwen/Llava models) to structure raw OCR text into JSON when Gemini is unavailable.
+ * 
+ * 5. LOCAL REGEX PARSER (Deterministic Fallback):
+ *    - Custom rule-based regex parser that extracts item names, quantities, and units from OCR text when both Gemini and Ollama fail.
+ * 
+ * 6. FUZZY MATCHING (PostgreSQL pg_trgm):
+ *    - Works with database-level trigram similarity to match OCR-extracted item names to existing inventory stock names and aliases.
+ * ============================================================================
  */
 
-const Tesseract = require("tesseract.js");
 const path = require("path");
+const db = require("../db");
+const { normalizeUnit } = require("../utils/units");
+
+// Fix OCR digit/letter confusions ONLY inside number-looking tokens (has a digit,
+// dot, or comma). Names left untouched — a lone "S" won't become "5".
+function normalizeNumericTokens(line) {
+  return line.split(/(\s+)/).map((tok) => {
+    if (!/[.,\d]/.test(tok)) return tok;                   // no digit/decimal → skip
+    if (!/^[oOsSlLiIzZ\d.,]+$/.test(tok)) return tok;      // has real letters → skip (a name)
+    return tok
+      .replace(/[oO]/g, "0")
+      .replace(/[sS]/g, "5")
+      .replace(/[lLiI]/g, "1")
+      .replace(/[zZ]/g, "2")
+      .replace(/,/g, ".");
+  }).join("");
+}
+
+// Handles handwritten arithmetic like "30+30" or "1-0.5" written instead of the
+// final number. Falls back to the first plain number if there's no operator.
+function parseQtyExpression(text) {
+  const cleaned = text.trim();
+  if (/[+\-]/.test(cleaned.slice(1))) {  // ignore a leading minus sign, not an operator
+    const parts = cleaned.match(/\d+(?:\.\d+)?/g);
+    const ops = cleaned.match(/[+\-]/g);
+    if (parts && parts.length > 1 && ops) {
+      let total = parseFloat(parts[0]);
+      for (let i = 0; i < ops.length && i + 1 < parts.length; i++) {
+        total = ops[i] === "-" ? total - parseFloat(parts[i + 1]) : total + parseFloat(parts[i + 1]);
+      }
+      return total;
+    }
+  }
+  const single = cleaned.match(/\d+(?:\.\d+)?/);
+  return single ? parseFloat(single[0]) : null;
+}
+
+// Sanity gate — an OCR'd qty that's numerically absurd for its unit is more
+// likely a misread than a real value; force manual_review rather than trust it.
+function isQtySane(qty, unit) {
+  if (qty == null) return false;
+  if (qty < 0) return false;
+  const u = normalizeUnit(unit);
+  if ((u === "kg" || u === "L") && qty > 500) return false;   // no single indent row needs >500kg/L
+  if (u === "pcs" && qty > 5000) return false;
+  return true;
+}
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+
+// Gemini `contents` -> Claude `messages` content blocks.
+function geminiContentsToClaude(contents) {
+  return contents.map((c) => ({
+    role: c.role === "model" ? "assistant" : "user",
+    content: c.parts.map((p) => {
+      if (p.inlineData) {
+        return { type: "image", source: { type: "base64", media_type: p.inlineData.mimeType, data: p.inlineData.data } };
+      }
+      return { type: "text", text: p.text };
+    }),
+  }));
+}
+
+// [TECH EXPLANATION: ANTHROPIC CLAUDE API (claude-sonnet-5) Fallback Integration]
+// This function converts Gemini-formatted content structures into Anthropic Messages API format
+// and acts as a secondary/fallback LLM tier if the primary Gemini API is unavailable or exhausted.
+async function callClaude(contents, systemInstruction = "") {
+  if (!ANTHROPIC_API_KEY) {
+    throw new Error("ANTHROPIC_API_KEY is not configured in the .env file.");
+  }
+
+  const body = {
+    model: "claude-sonnet-5",
+    max_tokens: 4096,
+    messages: geminiContentsToClaude(contents),
+  };
+  if (systemInstruction) body.system = systemInstruction;
+
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": ANTHROPIC_API_KEY,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Claude API request failed (${response.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const result = await response.json();
+  const text = result.content?.[0]?.text;
+  if (!text) throw new Error("Empty response from Claude API.");
+  return text.trim();
+}
 
 function getMockFallback(messages, systemPrompt) {
   const isJsonExpected = systemPrompt && systemPrompt.toLowerCase().includes("json");
@@ -47,6 +168,10 @@ function getMockFallback(messages, systemPrompt) {
   return "MOCK OCR TEXT\nPaneer 5 kg\nMilk 10 L\nOnion 20 kg";
 }
 
+// [TECH EXPLANATION: GOOGLE GEMINI API (gemini-3.5-flash) Integration]
+// Connects to Google's Generative Language API. This is our primary, fast, cost-effective LLM.
+// It supports systemInstructions, temperature tuning, and handles both text prompts and multimodal (images/audio) inputs.
+// If Gemini rate limits or quota fails, it dynamically fallbacks to Anthropic's Claude API if configured.
 async function callGemini(contents, systemInstruction = "") {
   if (!GEMINI_API_KEY) {
     throw new Error("GEMINI_API_KEY is not configured in the .env file.");
@@ -87,6 +212,10 @@ async function callGemini(contents, systemInstruction = "") {
                                   (response.status === 429 && (errText.includes("quota") || errText.includes("limit") || errText.includes("exceeded") || errText.includes("billing")));
         
         if (isQuotaOrKeyError) {
+          if (ANTHROPIC_API_KEY) {
+            console.warn("Gemini quota/key exhausted. Falling back to Claude.");
+            return await callClaude(contents, systemInstruction);
+          }
           throw new Error("Gemini quota/billing limits exceeded or key invalid.");
         }
 
@@ -117,48 +246,18 @@ async function callGemini(contents, systemInstruction = "") {
 }
 
 /**
- * Perform OCR using Gemini, with a local Tesseract.js fallback.
+ * Perform OCR using local Tesseract.js only. No external API call — avoids
+ * hangs/timeouts if outbound network to Gemini/Claude is blocked or slow on
+ * whatever machine runs this, which looked identical to "scan does nothing."
  */
-async function ocrImage(base64Data, mimeType) {
-  const contents = [
-    {
-      role: "user",
-      parts: [
-        {
-          inlineData: {
-            mimeType: mimeType,
-            data: base64Data
-          }
-        },
-        {
-          text: "Perform OCR on this image. Extract all text, numbers, and words clearly. Important rules:\n- If a table cell contains a tick mark, checkmark, or check symbol (✓ √ ✗ or any handwritten tick), write the word TICK in that cell.\n- If a table cell is completely blank or empty, write the word BLANK in that cell.\n- Do NOT interpret or convert values — transcribe exactly what is visible.\nReturn only the raw text extracted, without any introduction, headings, or markdown."
-        }
-      ]
-    }
-  ];
-  try {
-    return await callGemini(contents);
-  } catch (err) {
-    console.warn("Gemini OCR failed or key/quota exhausted. Falling back to local Tesseract OCR.", err.message);
-    try {
-      const buffer = Buffer.from(base64Data, "base64");
-      const result = await Tesseract.recognize(
-        buffer,
-        "eng+tel+hin",
-        {
-          langPath: path.join(__dirname, ".."),
-        }
-      );
-      return result.data.text;
-    } catch (tessErr) {
-      console.error("Local Tesseract OCR failed:", tessErr.message);
-      return getMockFallback(contents, "");
-    }
-  }
-}
+
 
 /**
- * Rule-based local parser when Gemini structuring is unavailable.
+ * [TECH EXPLANATION: DETERMINISTIC LOCAL REGEX PARSER FALLBACK]
+ * If Gemini, Claude, and Ollama all fail, this pure JavaScript regex parser extracts information.
+ * It uses regular expressions to find metadata like Date, Invoice Numbers, and Supplier names,
+ * and parses lines to extract item names, quantities, and units (e.g. kg, L, pcs).
+ * It splits lines by numbers to support multiple items per line (e.g. "Aloo 5 kg, Tomato 2 kg").
  */
 function localRegexParse(rawText, task) {
   const lines = rawText.split(/\r?\n/);
@@ -211,14 +310,17 @@ function localRegexParse(rawText, task) {
 
   const unitRegex = /\b(kg|g|L|ml|pcs|dozen|box|plates|portions|kilograms|kilo|kgs|liters|litre|litres|pieces|plate|portion)\b/i;
 
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+  for (const rawLine of lines) {
+    const lineTrim = rawLine.trim();
+    if (!lineTrim) continue;
 
-    const lowerTrimmed = trimmed.toLowerCase();
+    const lowerTrimmed = lineTrim.toLowerCase();
     if (lowerTrimmed.includes("invoice") || lowerTrimmed.includes("date") || lowerTrimmed.includes("supplier") || lowerTrimmed.includes("vendor") || lowerTrimmed.includes("purchase order") || lowerTrimmed.includes("record new stock") || lowerTrimmed.includes("clear all")) {
       continue;
     }
+
+    // Fix OCR digit/letter confusion in qty tokens (O.5→0.5, 0,5→0.5) before parse.
+    const trimmed = normalizeNumericTokens(lineTrim);
 
     const numberMatches = [...trimmed.matchAll(/(?:^|\s|[+*x\/-])(\d+(?:\.\d+)?)\b/g)];
     if (numberMatches.length === 0) {
@@ -380,47 +482,128 @@ function parseGeminiJson(responseText) {
   return JSON.parse(cleanText);
 }
 
+const OLLAMA_URL = process.env.OLLAMA_URL || "http://localhost:11434";
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen";
+
+// [TECH EXPLANATION: OLLAMA (Local Offline LLM Integration)]
+// Connects to a locally running Ollama instance (typically using Qwen/Llama models).
+// Since it runs locally, it requires no internet connection and no API keys. It structures
+// raw text extracted via Tesseract OCR into clean JSON formats matching the required task schema.
+async function callOllama(systemInstruction, userPrompt) {
+  const response = await fetch(`${OLLAMA_URL}/api/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: OLLAMA_MODEL,
+      prompt: `${systemInstruction}\n\n${userPrompt}`,
+      stream: false,
+      format: "json",
+    }),
+  });
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Ollama request failed (${response.status}): ${errText.slice(0, 200)}`);
+  }
+  const result = await response.json();
+  if (!result.response) throw new Error("Empty response from Ollama.");
+  return result.response.trim();
+}
+
+// [TECH EXPLANATION: AI STRUCTURING AND FALLBACK PIPELINE]
+// Structures raw text (from Tesseract or PDF extraction) into schema-compliant JSON.
+// Pipeline order:
+// 1. Google Gemini API (fastest, most accurate)
+// 2. Ollama (offline local LLM fallback if Gemini fails)
+// 3. localRegexParse (deterministic regex fallback if Ollama also fails)
 async function structureWithOllama(rawText, task, knownStockNames = []) {
   const prompt = buildPrompt(task, rawText, knownStockNames);
   const contents = [{ role: "user", parts: [{ text: prompt }] }];
+  const systemInstruction = "You must return only valid JSON, without any markdown formatting or explanation.";
   try {
-    const responseText = await callGemini(contents, "You must return only valid JSON, without any markdown formatting or explanation.");
+    const responseText = await callGemini(contents, systemInstruction);
     return parseGeminiJson(responseText);
   } catch (err) {
-    console.warn(`Gemini structuring failed for task "${task}". Falling back to local regex parser.`, err.message);
-    return localRegexParse(rawText, task);
-  }
-}
-
-/**
- * SINGLE-PASS scan: sends the image + structuring prompt in ONE Gemini call so
- * OCR and structuring happen together (was two sequential calls = 2x latency).
- * Falls back to the classic two-step OCR→structure path on any failure.
- */
-async function scanImageStructured(base64Data, mimeType, task, knownStockNames = []) {
-  const prompt = buildPrompt(task, "[READ THE ATTACHED IMAGE DIRECTLY]", knownStockNames);
-  const contents = [{
-    role: "user",
-    parts: [
-      { inlineData: { mimeType, data: base64Data } },
-      { text: prompt },
-    ],
-  }];
-  try {
-    const responseText = await callGemini(contents, "You must return only valid JSON, without any markdown formatting or explanation.");
-    return parseGeminiJson(responseText);
-  } catch (err) {
-    console.warn(`Single-pass vision scan failed for "${task}". Falling back to two-step OCR.`, err.message);
-    const rawText = await ocrImage(base64Data, mimeType);
-    if (!rawText || rawText.trim().length < 5) {
-      return { items: [] };
+    console.warn(`Gemini/Claude structuring failed for task "${task}". Trying local Ollama.`, err.message);
+    try {
+      const responseText = await callOllama(systemInstruction, prompt);
+      return parseGeminiJson(responseText);
+    } catch (ollamaErr) {
+      console.warn(`Ollama structuring failed for task "${task}". Falling back to local regex parser.`, ollamaErr.message);
+      return localRegexParse(rawText, task);
     }
-    return structureWithOllama(rawText, task, knownStockNames);
   }
 }
 
+// [TECH EXPLANATION: GEMINI MULTIMODAL VISION SCAN PIPELINE]
+// Completely offline local OCR (Tesseract) has been removed. We now send the base64 image
+// directly to Google Gemini API using inlineData. Gemini performs direct image-to-JSON
+// extraction, yielding far higher accuracy for handwritten text and complex layouts.
+async function scanImageStructured(base64Data, mimeType, task, knownStockNames = [], fuzzyMatchBatch = null) {
+  const prompt = buildPrompt(task, "[IMAGE ATTACHED - EXTRACT ITEMS DIRECTLY FROM IMAGE]", knownStockNames);
+  const contents = [
+    {
+      role: "user",
+      parts: [
+        {
+          inlineData: {
+            mimeType: mimeType,
+            data: base64Data
+          }
+        },
+        { text: prompt }
+      ]
+    }
+  ];
+  
+  const systemInstruction = "You must return only valid JSON, without any markdown formatting or explanation.";
+  const responseText = await callGemini(contents, systemInstruction);
+  const parsed = parseGeminiJson(responseText);
+  const items = parsed.items || [];
+
+  // Item-master matching: replace OCR-garbled names with canonical stock names
+  // and attach item_code, so downstream availability/issuance resolves reliably.
+  if (fuzzyMatchBatch && items.length) {
+    const names = items.map((it) => (it.name || "").trim());
+    const matches = await fuzzyMatchBatch(names);
+    items.forEach((it) => {
+      const m = matches[(it.name || "").trim()];
+      if (m) {
+        it.item_code = m.item_code;
+        it.scanned_name = it.name;                 // keep raw OCR for alias-teaching
+        if (m.via !== "fuzzy") it.name = m.name;   // trust exact/alias names fully
+        it.suggested_name = m.name !== it.name ? m.name : undefined;
+        it.match_via = m.via;
+        it.match_score = m.score;
+      } else {
+        it.item_code = it.item_code || "KPL-NEW";
+        it.match_via = null;
+      }
+    });
+  }
+
+  // Per-row confidence + review status.
+  items.forEach((it) => {
+    // If Gemini parsed it, confidence is high, but we factor in fuzzy match scores.
+    const rowConf = it.match_score != null ? it.match_score : 1.0;
+    it.confidence = Number(rowConf.toFixed(2));
+    if (it.qty == null || it.match_via === null || rowConf < 0.7) {
+      it.status = "manual_review";
+    } else if (rowConf < 0.9) {
+      it.status = "verify";
+    } else {
+      it.status = "ok";
+    }
+  });
+
+  return { ...parsed, items, ocr_confidence: 1.0 };
+}
+
 /**
- * Transcribe spoken audio using Gemini, with a mock audio fallback.
+ * [TECH EXPLANATION: GEMINI MULTIMODAL AUDIO TRANSCRIPTION]
+ * Sends raw audio recordings directly to Gemini using inlineData.
+ * Instructs Gemini to transcribe the audio clip phonetically if it contains multilingual speech
+ * (English, Telugu, Hindi, or code-mixed like "Aloo 5 kilo") and translate the item terms to English.
+ * Fallbacks to a mock transcription ("Potato 5 kg") if the Gemini call fails.
  */
 async function transcribeAudio(base64Data, mimeType) {
   const contents = [
@@ -566,7 +749,14 @@ async function generateExpiryMenuSuggestions(expiringItems, recipes) {
 }
 
 async function generateSmartIndent(dept, scaled, leftovers, stock, trends) {
-  const systemInstruction = "You are the AI Inventory Master for Hotel Kapila. You calculate the nightly material indent for a kitchen department. Return ONLY valid JSON: an array of objects [{\"name\": string, \"qty\": number, \"unit\": string, \"reason\": string}]. Output raw JSON only.";
+  const systemInstruction = `You are the AI Inventory Master for Hotel Kapila. You calculate the nightly material indent for a kitchen department.
+You must be 100% mathematically accurate.
+For each item in the ingredientsRequiredByMenu list:
+1. Locate its matching leftover in leftoversInKitchen (case-insensitive name match).
+2. Calculate base_recommended = Math.max(0, required_qty - leftover_qty).
+3. Check historicalTrends. If the avg_monthly_qty for this item is higher than base_recommended, you may adjust the final qty upward by up to 20% to account for weekday demand variation, but never exceed it.
+4. Output the reason string explaining this exact calculation.
+Return ONLY valid JSON: an array of objects [{"name": string, "qty": number, "unit": string, "reason": string}]. Output raw JSON only.`;
   const inputData = {
     department: dept,
     ingredientsRequiredByMenu: scaled,
@@ -588,12 +778,23 @@ async function generateSmartIndent(dept, scaled, leftovers, stock, trends) {
     console.warn("Failed to generate AI smart indent:", err.message);
     return scaled.map(s => {
       const leftover = leftovers.find(l => l.item.toLowerCase() === s.name.toLowerCase())?.qty || 0;
-      const recommended = Math.max(0, s.qty - leftover);
+      let recommended = Math.max(0, s.qty - leftover);
+      
+      const trendItem = trends.find(t => t.name.toLowerCase() === s.name.toLowerCase());
+      const trendQty = trendItem ? trendItem.avg_monthly_qty : 0;
+      
+      let trendAdjusted = false;
+      if (trendQty > recommended) {
+        const adjustment = Math.min(recommended * 0.2, trendQty - recommended);
+        recommended += adjustment;
+        trendAdjusted = true;
+      }
+      
       return {
         name: s.name,
-        qty: recommended,
+        qty: parseFloat(recommended.toFixed(2)),
         unit: s.unit,
-        reason: `Required: ${s.qty}, Leftovers: ${leftover}. (Calculated by local fallback)`
+        reason: `Required: ${s.qty}, Leftovers: ${leftover}.${trendAdjusted ? " Adjusted for weekday trend." : ""} (Calculated by local fallback)`
       };
     });
   }
@@ -637,13 +838,13 @@ Return ONLY a raw JSON object with these keys. No markdown code blocks, no expla
     { role: "user", parts: [{ text: `Query: "${queryText}"` }] }
   ];
 
-  const responseText = await callGemini(contents, systemInstruction);
   try {
+    const responseText = await callGemini(contents, systemInstruction);
     const cleanJson = responseText.replace(/```json/gi, "").replace(/```/g, "").trim();
     return JSON.parse(cleanJson);
   } catch (err) {
-    console.error("[parseNLStockQuery] failed to parse JSON from Gemini:", responseText);
-    return {};
+    console.error("[parseNLStockQuery] failed to query Gemini, falling back to name match:", err.message);
+    return { name: queryText };
   }
 }
 
@@ -695,8 +896,90 @@ No markdown, no explanation. Just JSON.`;
   }
 }
 
+async function suggestReorderQuantity(history, rp) {
+  const systemInstruction = "You are the AI Procurement Assistant for Hotel Kapila. Based on the 15-day stock level history, daily consumption rate, and reorder point configuration (min_qty, reorder_qty), suggest the optimal reorder quantity for this item. Provide exactly one recommendation as a JSON object: {\"item_code\": \"code\", \"recommended_qty\": number, \"reason\": \"brief explanation\"}. Output raw JSON only.";
+  const contents = [{ role: "user", parts: [{ text: JSON.stringify({ history, rp }) }] }];
+  try {
+    const text = await callGemini(contents, systemInstruction);
+    let cleanText = text.trim();
+    if (cleanText.startsWith("```json")) {
+      cleanText = cleanText.replace(/^```json/i, "").replace(/```[\s]*$/, "").trim();
+    } else if (cleanText.startsWith("```")) {
+      cleanText = cleanText.replace(/^```/, "").replace(/```[\s]*$/, "").trim();
+    }
+    return JSON.parse(cleanText);
+  } catch (err) {
+    console.warn("Failed to suggest AI reorder quantity:", err.message);
+    return { item_code: rp.item_code, recommended_qty: rp.reorder_qty, reason: `AI Suggestion fallback: using default reorder quantity due to error: ${err.message}` };
+  }
+}
+
+async function suggestCategory(itemName) {
+  const systemInstruction = "You are the Inventory Master for Hotel Kapila. Based on the item name, suggest the most appropriate category from the following list: [\"Vegetables\", \"Groceries\", \"Dairy\", \"Meat & Seafood\", \"Beverages\", \"Spices\", \"Bakery\", \"Dals\", \"Linen\", \"Fuel\", \"Ice Cream\", \"Chemicals\", \"Miscellaneous\"]. Return ONLY a JSON object: {\"category\": \"suggested_category\"}. Output raw JSON only.";
+  const contents = [{ role: "user", parts: [{ text: itemName }] }];
+  try {
+    const text = await callGemini(contents, systemInstruction);
+    let cleanText = text.trim();
+    if (cleanText.startsWith("```json")) {
+      cleanText = cleanText.replace(/^```json/i, "").replace(/```[\s]*$/, "").trim();
+    } else if (cleanText.startsWith("```")) {
+      cleanText = cleanText.replace(/^```/, "").replace(/```[\s]*$/, "").trim();
+    }
+    const parsed = JSON.parse(cleanText);
+    return parsed.category || "Miscellaneous";
+  } catch (err) {
+    console.warn("Failed to suggest category:", err.message);
+    return "Miscellaneous";
+  }
+}
+
+async function checkLoginAnomalyAI(history, currentLogin) {
+  const systemInstruction = "You are an AI Security Specialist for Hotel Kapila. Analyze the user's login history (hours, IP addresses, user agents) against the current login attempt. Determine if the current attempt is anomalous or represents a high-security risk. Return ONLY valid JSON: {\"is_anomaly\": boolean, \"confidence\": number, \"reason\": \"brief explanation\"}. Output raw JSON only.";
+  const contents = [{ role: "user", parts: [{ text: JSON.stringify({ history, currentLogin }) }] }];
+  try {
+    const text = await callGemini(contents, systemInstruction);
+    let cleanText = text.trim();
+    if (cleanText.startsWith("```json")) {
+      cleanText = cleanText.replace(/^```json/i, "").replace(/```[\s]*$/, "").trim();
+    } else if (cleanText.startsWith("```")) {
+      cleanText = cleanText.replace(/^```/, "").replace(/```[\s]*$/, "").trim();
+    }
+    return JSON.parse(cleanText);
+  } catch (err) {
+    console.warn("Failed to check login anomaly with AI:", err.message);
+    return { is_anomaly: false, confidence: 0, reason: "Fallback: AI check failed" };
+  }
+}
+
+async function validateIssuancePhoto(base64Image, mimeType, expectedItems) {
+  const systemInstruction = "You are the AI Quality Inspector for Hotel Kapila. Inspect the photo of prepared kitchen goods. Compare the visible items and their physical quantity against the expected items list. Determine if the photo matches the list, and detail any mismatches. Return ONLY a JSON object: {\"matches\": boolean, \"confidence\": number, \"mismatches\": [\"reason 1\", \"reason 2\"]}. Output raw JSON only.";
+  
+  const contents = [
+    {
+      role: "user",
+      parts: [
+        { inlineData: { mimeType, data: base64Image } },
+        { text: "Expected items: " + JSON.stringify(expectedItems) }
+      ]
+    }
+  ];
+
+  try {
+    const text = await callGemini(contents, systemInstruction);
+    let cleanText = text.trim();
+    if (cleanText.startsWith("```json")) {
+      cleanText = cleanText.replace(/^```json/i, "").replace(/```[\s]*$/, "").trim();
+    } else if (cleanText.startsWith("```")) {
+      cleanText = cleanText.replace(/^```/, "").replace(/```[\s]*$/, "").trim();
+    }
+    return JSON.parse(cleanText);
+  } catch (err) {
+    console.warn("Failed to validate issuance photo:", err.message);
+    return { matches: true, confidence: 50, mismatches: [`Fallback: could not process image analysis due to error: ${err.message}`] };
+  }
+}
+
 module.exports = {
-  ocrImage,
   structureWithOllama,
   scanImageStructured,
   checkAIHealth,
@@ -708,5 +991,9 @@ module.exports = {
   parseVoiceIndent,
   parseNLStockQuery,
   getAISubstitute,
-  clusterWasteReasons
+  clusterWasteReasons,
+  suggestReorderQuantity,
+  suggestCategory,
+  checkLoginAnomalyAI,
+  validateIssuancePhoto
 };

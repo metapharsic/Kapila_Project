@@ -335,7 +335,24 @@ async function smartAutofill(req, res, next) {
           .select("name", "remaining", "unit", "item_code")
       : [];
 
-    const recommendations = await generateSmartIndent(dept, scaledIngredients, leftovers, stock, []);
+    const trends = ingredientNames.length
+      ? await db("indent_items")
+          .join("indents", "indents.id", "indent_items.indent_id")
+          .whereRaw("LOWER(indents.dept) = LOWER(?)", [dept.trim()])
+          .whereIn(db.raw("LOWER(indent_items.name)"), ingredientNames)
+          .where("indents.date", ">=", new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10))
+          .select("indent_items.name")
+          .avg("indent_items.qty as avg_qty")
+          .groupBy("indent_items.name")
+      : [];
+
+    const trendsMap = Object.fromEntries(trends.map(t => [t.name.toLowerCase(), parseFloat(t.avg_qty || 0)]));
+    const trendsData = scaledIngredients.map(s => ({
+      name: s.name,
+      avg_monthly_qty: trendsMap[s.name.toLowerCase()] || 0.0
+    }));
+
+    const recommendations = await generateSmartIndent(dept, scaledIngredients, leftovers, stock, trendsData);
 
     const nameToCodeMap = {};
     stock.forEach(s => { nameToCodeMap[s.name.toLowerCase()] = s.item_code; });

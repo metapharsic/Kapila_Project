@@ -221,7 +221,7 @@ export function NewStockEntryForm({ onSuccess, reorderItem }) {
     reader.onload = async () => {
       const base64 = reader.result.split(",")[1];
       try {
-        const res = await api.scan.purchase(base64, file.type, selectedPoId);
+        const res = await api.scan.purchase(base64, file.type || "image/jpeg", selectedPoId);
         if (res.success) {
           const newItems = res.data.items.map(it => ({
             id: Date.now() + Math.random(), name: it.name, qty: it.qty?.toString() || "",

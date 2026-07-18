@@ -50,7 +50,11 @@ async function list(req, res, next) {
 // POST /api/issuances  — atomic: create issuance + deduct stock + mark indent issued
 async function create(req, res, next) {
   try {
-    const { indent_id, dept, date, scanned = false, items } = req.body;
+    const { indent_id, production_plan_id, dept, date, scanned = false, items } = req.body;
+
+    if (!indent_id && !production_plan_id) {
+      return res.status(400).json({ success: false, error: "Issuance must be linked to either a valid Indent ID or a Production Plan ID to prevent ghost draws." });
+    }
 
     const deptExists = await db("departments").whereRaw("LOWER(name) = LOWER(?)", [dept.trim()]).first();
     if (!deptExists) {
@@ -58,9 +62,31 @@ async function create(req, res, next) {
     }
     await assertDepartmentAccess(req.user, deptExists.name);
 
+    // Budget control is per-item trend-based (see real-time anomaly flag
+    // below, after insert) rather than a hard dept-wide monthly cap — a
+    // legit large order for one dept must never get blocked outright.
+    // Flags a concern instead of rejecting the issuance.
+
     const issuance = await db.transaction(async (trx) => {
+      if (indent_id) {
+        const indent = await trx("indents").where("id", indent_id).forUpdate().first();
+        if (!indent) {
+          throw new Error(`Indent #${indent_id} does not exist.`);
+        }
+        if (indent.status !== "approved" && indent.status !== "partial") {
+          throw new Error(`Indent #${indent_id} is in '${indent.status}' status. Only approved or partial indents can be issued.`);
+        }
+      }
+
+      if (production_plan_id) {
+        const plan = await trx("production_plans").where("id", production_plan_id).first();
+        if (!plan) {
+          throw new Error(`Production Plan #${production_plan_id} does not exist.`);
+        }
+      }
+
       const [iss] = await trx("issuances")
-        .insert({ indent_id: indent_id || null, dept: deptExists.name, date, scanned })
+        .insert({ indent_id: indent_id || null, production_plan_id: production_plan_id || null, dept: deptExists.name, date, scanned })
         .returning("*");
 
       const issItems = items.map((it) => ({
@@ -91,9 +117,13 @@ async function create(req, res, next) {
             else qb.whereRaw("LOWER(name) = LOWER(?)", [it.name]);
           })
           .andWhere("remaining", ">", 0)
+          .andWhere((qb) => {
+            qb.whereNull("expiry_date").orWhere("expiry_date", ">=", date);
+          })
           .orderByRaw("expiry_date ASC NULLS LAST")
           .orderBy("date", "asc")
-          .orderBy("id", "asc");
+          .orderBy("id", "asc")
+          .forUpdate();
 
         if (batches.length === 0) {
           throw new Error(`Insufficient stock for '${it.name}'. Requested: ${toDeduct} ${it.unit || "units"}, no batches available.`);
@@ -346,6 +376,7 @@ async function remove(req, res, next) {
       indent_id: iss.indent_id,
     });
 
+    await auditLog(req, { action: "issuances.delete", resource: "issuances", resourceId: iss.id, before: iss });
     res.json({ success: true, message: "Issuance deleted and stock reverted." });
   } catch (err) { next(err); }
 }
@@ -412,59 +443,65 @@ async function bulkIssue(req, res, next) {
       return res.status(400).json({ success: false, error: "indentIds must be a non-empty array." });
     }
 
-    const indents = await db("indents").whereIn("id", indentIds).andWhere("status", "approved");
-    if (indents.length !== indentIds.length) {
-      return res.status(400).json({ success: false, error: "One or more selected indents are not in approved status or do not exist." });
-    }
-
-    const indentItems = await db("indent_items").whereIn("indent_id", indentIds);
-
-    // Canonical grouping key: item_code when present (reliable), else name.
-    // OCR names drift from stock names, so item_code is the trustworthy join.
-    const keyOf = (it) => it.item_code || `name:${(it.name || "").toLowerCase()}`;
-    const codes = [...new Set(indentItems.map(it => it.item_code).filter(Boolean))];
-    const names = [...new Set(indentItems.filter(it => !it.item_code).map(it => it.name.toLowerCase()))];
-
-    const stock = (codes.length || names.length)
-      ? await db("stock")
-          .where((qb) => {
-            if (codes.length) qb.orWhereIn("item_code", codes);
-            if (names.length) qb.orWhereIn(db.raw("LOWER(name)"), names);
-          })
-          .andWhere("remaining", ">", 0)
-          .select("id", "name", "item_code", "remaining", "unit", "price")
-          .orderByRaw("expiry_date ASC NULLS LAST") // FEFO: soonest expiry drains first
-          .orderBy("date", "asc")
-          .orderBy("id", "asc")
-      : [];
-
-    const stockByItem = {};
-    stock.forEach(s => {
-      // index each batch under both its code and its name so either key resolves it
-      const keys = [s.item_code, `name:${(s.name || "").toLowerCase()}`].filter(Boolean);
-      keys.forEach(k => {
-        if (!stockByItem[k]) stockByItem[k] = [];
-        if (!stockByItem[k].includes(s)) stockByItem[k].push(s);
-      });
-    });
-
-    const itemTotals = {};
-    indentItems.forEach(it => {
-      const key = keyOf(it);
-      if (!itemTotals[key]) itemTotals[key] = 0;
-      itemTotals[key] += parseFloat(it.qty);
-    });
-
-    const allocationFactors = {};
-    Object.keys(itemTotals).forEach(key => {
-      const available = (stockByItem[key] || []).reduce((sum, b) => sum + parseFloat(b.remaining), 0);
-      const requested = itemTotals[key] || 0;
-      allocationFactors[key] = requested > 0 ? Math.min(1, available / requested) : 1;
-    });
-
     const today = new Date().toISOString().slice(0, 10);
+    let totalIssuedIndents = 0;
 
     await db.transaction(async (trx) => {
+      const indents = await trx("indents").whereIn("id", indentIds).andWhere("status", "approved").forUpdate();
+      if (indents.length !== indentIds.length) {
+        throw new Error("One or more selected indents are not in approved status or do not exist.");
+      }
+
+      totalIssuedIndents = indents.length;
+      const indentItems = await trx("indent_items").whereIn("indent_id", indentIds);
+
+      // Canonical grouping key: item_code when present (reliable), else name.
+      // OCR names drift from stock names, so item_code is the trustworthy join.
+      const keyOf = (it) => it.item_code || `name:${(it.name || "").toLowerCase()}`;
+      const codes = [...new Set(indentItems.map(it => it.item_code).filter(Boolean))];
+      const names = [...new Set(indentItems.filter(it => !it.item_code).map(it => it.name.toLowerCase()))];
+
+      const stock = (codes.length || names.length)
+        ? await trx("stock")
+            .where((qb) => {
+              if (codes.length) qb.orWhereIn("item_code", codes);
+              if (names.length) qb.orWhereIn(trx.raw("LOWER(name)"), names);
+            })
+            .andWhere("remaining", ">", 0)
+            .andWhere((qb) => {
+              qb.whereNull("expiry_date").orWhere("expiry_date", ">=", today);
+            })
+            .select("id", "name", "item_code", "remaining", "unit", "price")
+            .orderByRaw("expiry_date ASC NULLS LAST") // FEFO: soonest expiry drains first
+            .orderBy("date", "asc")
+            .orderBy("id", "asc")
+            .forUpdate()
+        : [];
+
+      const stockByItem = {};
+      stock.forEach(s => {
+        // index each batch under both its code and its name so either key resolves it
+        const keys = [s.item_code, `name:${(s.name || "").toLowerCase()}`].filter(Boolean);
+        keys.forEach(k => {
+          if (!stockByItem[k]) stockByItem[k] = [];
+          if (!stockByItem[k].includes(s)) stockByItem[k].push(s);
+        });
+      });
+
+      const itemTotals = {};
+      indentItems.forEach(it => {
+        const key = keyOf(it);
+        if (!itemTotals[key]) itemTotals[key] = 0;
+        itemTotals[key] += parseFloat(it.qty);
+      });
+
+      const allocationFactors = {};
+      Object.keys(itemTotals).forEach(key => {
+        const available = (stockByItem[key] || []).reduce((sum, b) => sum + parseFloat(b.remaining), 0);
+        const requested = itemTotals[key] || 0;
+        allocationFactors[key] = requested > 0 ? Math.min(1, available / requested) : 1;
+      });
+
       for (const ind of indents) {
         const itemsToIssue = indentItems.filter(it => it.indent_id === ind.id);
         const [iss] = await trx("issuances")
@@ -533,10 +570,40 @@ async function bulkIssue(req, res, next) {
       }
     });
 
-    res.json({ success: true, message: `Successfully issued ${indents.length} indents in bulk.` });
+    res.json({ success: true, message: `Successfully issued ${totalIssuedIndents} indents in bulk.` });
   } catch (err) {
     next(err);
   }
 }
 
-module.exports = { list, create, remove, bulkPreview, bulkIssue };
+async function validatePhoto(req, res, next) {
+  try {
+    const { image, mimeType = "image/jpeg", items } = req.body;
+    if (!image) {
+      return res.status(400).json({ success: false, error: "Base64 image data is required." });
+    }
+    if (!items || !items.length) {
+      return res.status(400).json({ success: false, error: "Items array is required for validation comparison." });
+    }
+
+    const { validateIssuancePhoto } = require("../services/localAI");
+    const result = await validateIssuancePhoto(image, mimeType, items);
+
+    if (!result.matches) {
+      const { publish } = require("../services/kafkaProducer");
+      publish("issuance-events", { 
+        type: "issuance.photo_mismatch", 
+        items, 
+        mismatches: result.mismatches, 
+        confidence: result.confidence,
+        creator_user_id: req.user.id 
+      }).catch(e => console.error("Failed to publish Kafka photo mismatch event:", e.message));
+    }
+
+    res.json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { list, create, remove, bulkPreview, bulkIssue, validatePhoto };

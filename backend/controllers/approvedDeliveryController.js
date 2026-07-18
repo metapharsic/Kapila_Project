@@ -1,7 +1,7 @@
 const db = require("../db");
 const multer = require("multer");
 const pdfParse = require("pdf-parse");
-const { ocrImage, structureWithOllama, scanImageStructured } = require("../services/localAI");
+const { structureWithOllama, scanImageStructured } = require("../services/localAI");
 const { fuzzyMatchBatch } = require("../services/fuzzyMatch");
 
 // ── Multer setup: accept PDF and images into memory ────────────────────────

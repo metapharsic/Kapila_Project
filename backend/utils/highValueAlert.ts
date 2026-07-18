@@ -1,19 +1,34 @@
-const db = require("../db");
+import db from "../db";
 
 // Thresholds are env-overridable so ops can tune per deployment without a code change.
-const AMOUNT_THRESHOLD = parseFloat(process.env.HIGH_VALUE_ALERT_AMOUNT) || 20000;
-const QTY_THRESHOLD = parseFloat(process.env.HIGH_VALUE_ALERT_QTY) || 100;
+export const AMOUNT_THRESHOLD = parseFloat(process.env.HIGH_VALUE_ALERT_AMOUNT || "") || 20000;
+export const QTY_THRESHOLD = parseFloat(process.env.HIGH_VALUE_ALERT_QTY || "") || 100;
+
+interface LineItem {
+  name: string;
+  qty: number | string;
+  value: number | string;
+}
+
+interface CheckAlertParams {
+  module: "indent" | "issuance";
+  id: number | string;
+  dept: string;
+  creatorUserId?: number | string;
+  lineItems: LineItem[];
+  occurredAt?: Date | string;
+}
 
 // Fires a CRITICAL in-app notification to both admin and store_manager roles
 // when an indent/issuance breaches an absolute value or quantity threshold.
 // Non-blocking by design — same principle as the real-time anomaly check in
 // issuanceController.js: a false positive must never trap a legitimate order.
-async function checkHighValueAlert({ module, id, dept, creatorUserId, lineItems, occurredAt }) {
+export async function checkHighValueAlert({ module, id, dept, creatorUserId, lineItems, occurredAt }: CheckAlertParams): Promise<void> {
   try {
-    const totalValue = lineItems.reduce((sum, it) => sum + (parseFloat(it.value) || 0), 0);
-    const totalQty = lineItems.reduce((sum, it) => sum + (parseFloat(it.qty) || 0), 0);
-    const topItem = lineItems.reduce(
-      (max, it) => ((parseFloat(it.value) || 0) > (parseFloat(max?.value) || 0) ? it : max),
+    const totalValue = lineItems.reduce((sum, it) => sum + (parseFloat(it.value as string) || 0), 0);
+    const totalQty = lineItems.reduce((sum, it) => sum + (parseFloat(it.qty as string) || 0), 0);
+    const topItem = lineItems.reduce<LineItem | null>(
+      (max, it) => ((parseFloat(it.value as string) || 0) > (parseFloat(max?.value as string) || 0) ? it : max),
       null
     );
 
@@ -22,7 +37,7 @@ async function checkHighValueAlert({ module, id, dept, creatorUserId, lineItems,
 
     const creator = creatorUserId ? await db("users").where("id", creatorUserId).first() : null;
     const managerName = creator ? creator.name : "Unknown";
-    const time = (occurredAt || new Date()).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+    const time = (occurredAt ? new Date(occurredAt) : new Date()).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
     const label = module === "indent" ? "Indent" : "Issuance";
 
     const message =
@@ -33,7 +48,7 @@ async function checkHighValueAlert({ module, id, dept, creatorUserId, lineItems,
       `Time: ${time}\n` +
       `Items: ${lineItems.length}\n` +
       `Total Value: Rs.${totalValue.toFixed(2)}` +
-      (topItem ? `\nHigh Value Item: ${topItem.name} (Rs.${(parseFloat(topItem.value) || 0).toFixed(2)})` : "");
+      (topItem ? `\nHigh Value Item: ${topItem.name} (Rs.${(parseFloat(topItem.value as string) || 0).toFixed(2)})` : "");
 
     const { sendNotification } = require("../controllers/notificationController");
     const [adminRole, smRole] = await Promise.all([
@@ -50,7 +65,7 @@ async function checkHighValueAlert({ module, id, dept, creatorUserId, lineItems,
       itemCount: lineItems.length,
       totalValue,
       totalQty,
-      highValueItem: topItem ? { name: topItem.name, value: parseFloat(topItem.value) || 0 } : null,
+      highValueItem: topItem ? { name: topItem.name, value: parseFloat(topItem.value as string) || 0 } : null,
     };
 
     const title = `High Value ${label} Alert — ${label} #${id}`;
@@ -62,9 +77,7 @@ async function checkHighValueAlert({ module, id, dept, creatorUserId, lineItems,
       sends.push(sendNotification({ recipient_role_id: smRole.id, title, message, type: `${module}_high_value`, severity: "critical", metadata }));
     }
     await Promise.all(sends);
-  } catch (err) {
+  } catch (err: any) {
     console.error(`[HighValueAlert] Failed to raise alert for ${module} #${id}:`, err.message);
   }
 }
-
-module.exports = { checkHighValueAlert, AMOUNT_THRESHOLD, QTY_THRESHOLD };

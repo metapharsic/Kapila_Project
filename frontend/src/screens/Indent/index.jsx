@@ -627,7 +627,7 @@ export default function IndentScreen() {
     reader.onload = async () => {
       try {
         const base64String = reader.result.split(",")[1];
-        const res = await api.scan.indent(base64String, file.type);
+        const res = await api.scan.indent(base64String, file.type || "image/jpeg");
         if (res.success && res.data) {
           const parsed = res.data;
           

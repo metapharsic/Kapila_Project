@@ -5,7 +5,7 @@
 // downstream calculation (stock deduction, availability) speaks one language.
 
 // canonical set: kg, g, L, ml, pcs, dozen, box, bottle, pkt, tin, jar, bulk
-const UNIT_ALIASES = {
+const UNIT_ALIASES: Record<string, string> = {
   // weight — kilograms
   kg: "kg", kgs: "kg", kilo: "kg", kilos: "kg", kilogram: "kg", kilograms: "kg", kgm: "kg",
   // weight — grams
@@ -30,7 +30,7 @@ const UNIT_ALIASES = {
 };
 
 // Collapse any raw unit string to its canonical token. Falls back to "pcs".
-const normalizeUnit = (raw) => {
+export const normalizeUnit = (raw: string | null | undefined): string => {
   const u = (raw || "").toString().trim().toLowerCase().replace(/[.\s]+$/, "");
   if (!u) return "pcs";
   return UNIT_ALIASES[u] || u;
@@ -39,7 +39,7 @@ const normalizeUnit = (raw) => {
 // Multiplier to convert a qty FROM one unit TO another. Inputs are normalized
 // first so "grm" → "g", "litre" → "L" etc. all resolve. Returns null only when
 // the two units belong to genuinely different dimensions (weight vs count).
-const getConversionMultiplier = (fromUnit, toUnit, itemName = "") => {
+export const getConversionMultiplier = (fromUnit: string, toUnit: string, itemName: string = ""): number | null => {
   const f = normalizeUnit(fromUnit).toLowerCase();
   const t = normalizeUnit(toUnit).toLowerCase();
   if (f === t) return 1;
@@ -90,11 +90,17 @@ const getConversionMultiplier = (fromUnit, toUnit, itemName = "") => {
   return null; // incompatible dimensions
 };
 
+interface ConversionResult {
+  qty: number;
+  unit: string;
+  converted: boolean;
+}
+
 // Convert qty from one unit to another. Returns { qty, unit, converted }.
 // When units are incompatible, keeps the original qty and adopts the target
 // unit anyway (so indent stays aligned with store), flagging converted:false.
-const convertQty = (qty, fromUnit, toUnit, itemName = "") => {
-  const q = parseFloat(qty) || 0;
+export const convertQty = (qty: number | string, fromUnit: string, toUnit: string, itemName: string = ""): ConversionResult => {
+  const q = typeof qty === "number" ? qty : parseFloat(qty) || 0;
   const to = normalizeUnit(toUnit);
   const mult = getConversionMultiplier(fromUnit, toUnit, itemName);
   if (mult === null) {
@@ -107,10 +113,8 @@ const convertQty = (qty, fromUnit, toUnit, itemName = "") => {
 // (middleware/validate.js) imports this so the allow-list never drifts from the
 // set normalizeUnit() actually produces. "plates"/"portions" are recipe-domain
 // units kept for production/leftover schemas.
-const CANONICAL_UNITS = [
+export const CANONICAL_UNITS = [
   "kg", "g", "L", "ml", "pcs", "dozen", "box",
   "bottle", "pkt", "tin", "jar", "bulk",
   "plates", "portions",
 ];
-
-module.exports = { normalizeUnit, getConversionMultiplier, convertQty, CANONICAL_UNITS };

@@ -1,13 +1,12 @@
-const { z } = require("zod");
-const { CANONICAL_UNITS } = require("../utils/units");
+import { Request, Response, NextFunction } from "express";
+import { z } from "zod";
+import { CANONICAL_UNITS } from "../utils/units";
 
 // Single source of truth — mirrors normalizeUnit() output so scan-canonicalized
 // units (bottle/pkt/tin/jar/bulk) pass validation instead of throwing.
-const UNITS = CANONICAL_UNITS;
+export const UNITS = CANONICAL_UNITS as [string, ...string[]];
 
-const STATUSES = ["pending", "issued", "cancelled"];
-
-const schemas = {
+const schemas: Record<string, z.ZodObject<any> | z.ZodEffects<any>> = {
   stock: z.object({
     name: z.string().min(1).max(100),
     qty: z.number().positive(),
@@ -34,9 +33,9 @@ const schemas = {
     items: z.array(z.object({
       name: z.string().min(1),
       qty: z.number().positive(),
-      issued: z.number().positive(),
+      issued: z.number().nonnegative(),
       unit: z.enum(UNITS),
-      item_code: z.string().min(1).max(20),
+      item_code: z.string().min(1).max(20).optional().nullable(),
       unit_price: z.number().nonnegative().optional().nullable(),
     })).min(1),
   }),
@@ -120,7 +119,7 @@ const schemas = {
   }),
 };
 
-const validate = (schemaName) => (req, res, next) => {
+export const validate = (schemaName: string) => (req: Request, res: Response, next: NextFunction) => {
   try {
     req.body = schemas[schemaName].parse(req.body);
     next();
@@ -128,5 +127,3 @@ const validate = (schemaName) => (req, res, next) => {
     next(err);
   }
 };
-
-module.exports = { validate, UNITS };

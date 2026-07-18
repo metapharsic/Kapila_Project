@@ -12,6 +12,7 @@ router.get("/supplier-rates", requirePermission("stock.view"), ctrl.getSupplierR
 router.get("/available", requireAnyPermission(["stock.view", "indents.create", "issuances.create"]), ctrl.getAvailableStock);
 router.post("/search-nlp", requirePermission("stock.view"), ctrl.searchNLP);
 router.get("/substitute", requirePermission("stock.view"), ctrl.getSubstituteRecommendation);
+router.get("/suggest-category", requireAnyPermission(["stock.create", "stock.view"]), ctrl.getSuggestedCategory);
 router.get("/",      requireAnyPermission(["stock.view", "recipes.view", "indents.view", "production.view"]), paginate(sorts), ctrl.list);
 router.post("/",     requirePermission("stock.create"), validate("stock"), ctrl.create);
 router.post("/reconcile", requirePermission("stock.reconcile"), ctrl.reconcile);

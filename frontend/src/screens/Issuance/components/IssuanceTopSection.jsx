@@ -17,7 +17,7 @@ export default function IssuanceTopSection({
           confirmedItems={confirmedItems} onToggleConfirm={onToggleConfirm} onToggleAll={onToggleAll}
           onIssue={onIssue} onSelectIndent={onSelectIndent}
           isMobile={isMobile} stocks={stocks} getItemPrice={getItemPrice}
-          getItemBaseUnit={getItemBaseUnit} onUnitChange={onUnitChange}
+          getItemBaseUnit={getItemBaseUnit} onUnitChange={onUnitChange} msg={msg}
         />
       </div>
     );

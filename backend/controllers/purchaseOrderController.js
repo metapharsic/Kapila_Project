@@ -1,5 +1,6 @@
 const db = require("../db");
 const { publish } = require("../services/kafkaProducer");
+const { auditLog } = require("../services/auditService");
 
 // Helper to generate a unique PO number: PO-YYYYMMDD-XXXX
 async function generatePONumber(dateStr) {
@@ -66,7 +67,7 @@ async function getOne(req, res, next) {
     const po = await db("purchase_orders")
       .join("suppliers", "purchase_orders.supplier_id", "suppliers.id")
       .where("purchase_orders.id", id)
-      .select("purchase_orders.*", "suppliers.name as supplier_name", "suppliers.gstin as supplier_gstin", "suppliers.phone as supplier_phone")
+      .select("purchase_orders.*", "suppliers.name as supplier_name", "suppliers.gstin as supplier_gstin", "suppliers.phone as supplier_phone", "suppliers.rating as supplier_rating")
       .first();
 
     if (!po) {
@@ -142,6 +143,7 @@ async function create(req, res, next) {
     });
 
     publish("purchase-order-events", { type: "purchase_order.create", id: result.id, po_number: result.po_number, total_amount: result.total_amount });
+    await auditLog(req, { action: "purchase_orders.create", resource: "purchase_orders", resourceId: result.id, after: result });
     res.status(201).json({ success: true, data: result });
   } catch (err) {
     next(err);
@@ -215,6 +217,7 @@ async function update(req, res, next) {
     });
 
     publish("purchase-order-events", { type: "purchase_order.update", id: result.id, status: result.status });
+    await auditLog(req, { action: "purchase_orders.update", resource: "purchase_orders", resourceId: result.id, before: existing, after: result });
     res.json({ success: true, data: result });
   } catch (err) {
     next(err);
@@ -236,6 +239,7 @@ async function remove(req, res, next) {
 
     await db("purchase_orders").where("id", id).del();
     publish("purchase-order-events", { type: "purchase_order.delete", id: existing.id, po_number: existing.po_number });
+    await auditLog(req, { action: "purchase_orders.delete", resource: "purchase_orders", resourceId: existing.id, before: existing });
     res.json({ success: true, message: "Purchase Order deleted successfully." });
   } catch (err) {
     next(err);

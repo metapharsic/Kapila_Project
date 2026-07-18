@@ -1,5 +1,7 @@
-function requirePermission(permissionKey) {
-  return (req, res, next) => {
+import { Request, Response, NextFunction } from "express";
+
+export function requirePermission(permissionKey: string) {
+  return (req: any, res: Response, next: NextFunction) => {
     if (!req.user) return res.status(401).json({ success: false, error: "Authentication required" });
     if (req.user.isAdmin || req.user.permissions.has(permissionKey)) {
       req.requiredPermission = permissionKey;
@@ -9,8 +11,8 @@ function requirePermission(permissionKey) {
   };
 }
 
-function requireAnyPermission(permissionKeys) {
-  return (req, res, next) => {
+export function requireAnyPermission(permissionKeys: string[]) {
+  return (req: any, res: Response, next: NextFunction) => {
     if (!req.user) return res.status(401).json({ success: false, error: "Authentication required" });
     if (req.user.isAdmin || permissionKeys.some((key) => req.user.permissions.has(key))) {
       req.requiredPermission = permissionKeys.join("|");
@@ -20,7 +22,7 @@ function requireAnyPermission(permissionKeys) {
   };
 }
 
-function requirePermissionForPurchaseOrderUpdate(req, res, next) {
+export function requirePermissionForPurchaseOrderUpdate(req: any, res: Response, next: NextFunction) {
   if (!req.user) return res.status(401).json({ success: false, error: "Authentication required" });
   if (req.user.isAdmin) return next();
 
@@ -35,6 +37,3 @@ function requirePermissionForPurchaseOrderUpdate(req, res, next) {
   }
   next();
 }
-
-module.exports = { requirePermission, requireAnyPermission, requirePermissionForPurchaseOrderUpdate };
-

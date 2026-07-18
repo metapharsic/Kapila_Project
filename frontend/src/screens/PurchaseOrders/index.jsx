@@ -85,7 +85,7 @@ export default function PurchaseOrdersScreen() {
     reader.onload = async () => {
       const base64 = reader.result.split(",")[1];
       try {
-        const res = await api.scan.purchase(base64, file.type);
+        const res = await api.scan.purchase(base64, file.type || "image/jpeg");
         if (res.success && res.data) {
           const parsed = res.data;
           // Match supplier

@@ -21,7 +21,7 @@ export default function IssuanceItemsGrid({
   selectedIndent, issueQtys, availableStock, onQtyChange,
   confirmedItems = new Set(), onToggleConfirm = () => {}, onToggleAll = () => {},
   onIssue, onSelectIndent, isMobile = false,
-  stocks, getItemPrice, getItemBaseUnit, onUnitChange,
+  stocks, getItemPrice, getItemBaseUnit, onUnitChange, msg,
 }) {
   const items = selectedIndent?.items || [];
   const totalItems = items.length;
@@ -253,21 +253,32 @@ export default function IssuanceItemsGrid({
               </span>
             )}
           </div>
-          <button
-            onClick={onIssue}
-            disabled={confirmedCount === 0}
-            style={{
-              height: isMobile ? 48 : 40,
-              padding: isMobile ? "0 20px" : "0 24px",
-              flex: isMobile ? 1 : "unset",
-              backgroundColor: "#111827", opacity: confirmedCount > 0 ? 1 : 0.5,
-              color: "#ffffff", border: "none", borderRadius: 8,
-              fontSize: 14, fontWeight: 700, cursor: confirmedCount > 0 ? "pointer" : "not-allowed",
-              transition: "all 0.15s", letterSpacing: "0.01em",
-            }}
-          >
-            Issue &amp; Update Stock
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            {msg && (
+              <span style={{
+                fontSize: 12, fontWeight: 600,
+                color: msg.startsWith("Error") ? "#dc2626" : "#16a34a",
+                whiteSpace: "nowrap",
+              }}>
+                {msg}
+              </span>
+            )}
+            <button
+              onClick={onIssue}
+              disabled={confirmedCount === 0}
+              style={{
+                height: isMobile ? 48 : 40,
+                padding: isMobile ? "0 20px" : "0 24px",
+                flex: isMobile ? 1 : "unset",
+                backgroundColor: "#111827", opacity: confirmedCount > 0 ? 1 : 0.5,
+                color: "#ffffff", border: "none", borderRadius: 8,
+                fontSize: 14, fontWeight: 700, cursor: confirmedCount > 0 ? "pointer" : "not-allowed",
+                transition: "all 0.15s", letterSpacing: "0.01em",
+              }}
+            >
+              Issue &amp; Update Stock
+            </button>
+          </div>
         </div>
       )}
     </div>

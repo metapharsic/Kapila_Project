@@ -660,4 +660,18 @@ async function getSubstituteRecommendation(req, res, next) {
   }
 }
 
-module.exports = { list, create, update, remove, getLedger, getInsights, reconcile, getAvailableStock, getSupplierRates, updateItemUnit, createAlias, searchNLP, getSubstituteRecommendation };
+async function getSuggestedCategory(req, res, next) {
+  try {
+    const { name } = req.query;
+    if (!name) {
+      return res.status(400).json({ success: false, error: "name parameter is required." });
+    }
+    const { suggestCategory } = require("../services/localAI");
+    const category = await suggestCategory(name);
+    res.json({ success: true, category });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { list, create, update, remove, getLedger, getInsights, reconcile, getAvailableStock, getSupplierRates, updateItemUnit, createAlias, searchNLP, getSubstituteRecommendation, getSuggestedCategory };

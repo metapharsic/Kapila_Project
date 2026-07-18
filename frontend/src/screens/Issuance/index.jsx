@@ -77,7 +77,7 @@ export default function StoreIssuancePage() {
       pendingIssueRef.current.clear();
       issuedRef.current = false;
       setMsg("Material issued and stock updated ✓");
-      setTimeout(() => setMsg(""), 3000);
+      setTimeout(() => setMsg(""), 5000);
       loadIssuances({ page: 1 });
       api.indents.list({ status: "pending,approved", limit: 100 }).then((r) => {
         if (r.success) setPendingIndents(r.data);
@@ -85,7 +85,7 @@ export default function StoreIssuancePage() {
     } catch (e) {
       issuedRef.current = false;
       setMsg("Error: " + e.message);
-      setTimeout(() => setMsg(""), 3000);
+      setTimeout(() => setMsg(""), 6000);
       throw e;
     }
   }, [selectedIndent, issueQtys]);
@@ -462,7 +462,7 @@ export default function StoreIssuancePage() {
     reader.onload = async () => {
       try {
         const base64 = reader.result.split(",")[1];
-        const res = await api.scan.indent(base64, file.type);
+        const res = await api.scan.indent(base64, file.type || "image/jpeg");
         const data = res; // api client already extracts json
 
         if (data.success) {

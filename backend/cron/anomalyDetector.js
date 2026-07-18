@@ -1,5 +1,6 @@
 const db = require("../db");
 const { sendWhatsApp } = require("../services/whatsapp");
+const { publish } = require("../services/kafkaProducer");
 
 // Helper to determine dynamic sensitivity threshold
 function getThreshold(department, item) {
@@ -107,9 +108,23 @@ Baseline: ${baselineRatio.toFixed(3)} per plate (Total Issued: ${baseRow.total_i
             status: "UNREAD"
           });
 
-          const message = `🚨 *Kapila Shrinkage Alert*\n\nDepartment: *${row.department}*\nItem: *${row.item}*\n\nConsumption spiked by *${(((currentRatio/baselineRatio)-1)*100).toFixed(1)}%*\nBaseline: ${baselineRatio.toFixed(3)}\nYesterday: ${currentRatio.toFixed(3)}\n\nPlease review in Dashboard.`;
+          const message = `🚨🚨 *KAPILA HIGH ALERT — SHRINKAGE* 🚨🚨\n\nDepartment: *${row.department}*\nItem: *${row.item}*\n\nConsumption spiked by *${(((currentRatio/baselineRatio)-1)*100).toFixed(1)}%* vs 7-day trend\nBaseline: ${baselineRatio.toFixed(3)} per plate\nYesterday: ${currentRatio.toFixed(3)} per plate\n\nReview in Dashboard immediately.`;
 
-          await sendWhatsApp(process.env.ADMIN_WHATSAPP_NUMBER || "1234567890", message).catch(() => {});
+          const recipients = [process.env.ADMIN_WHATSAPP_NUMBER, process.env.STORE_MANAGER_WHATSAPP_NUMBER].filter(Boolean);
+          for (const number of recipients) {
+            await sendWhatsApp(number, message).catch(() => {});
+          }
+
+          await publish("issuance-events", {
+            type: "issuance.anomaly.nightly",
+            department: row.department,
+            item: row.item,
+            date: dateStr,
+            baseline_ratio: baselineRatio,
+            current_ratio: currentRatio,
+            severity: "Critical",
+            recipients_notified: recipients.length,
+          }).catch(() => {});
         }
       }
     }

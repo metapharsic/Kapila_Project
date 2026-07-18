@@ -77,7 +77,63 @@ Last updated: 2026-07-05. Score: **18/20 roadmap tasks complete**. Leftover modu
 | 13 | Auto-Categorize New Items (Gemini suggest category on Add Item) | ❌ Not implemented |
 | 18 | Login Anomaly Guard (AI-based login pattern detection) | ⚠️ Basic rate-limit exists, no AI layer |
 
+## Scan Pipeline Fix — IN PROGRESS (2026-07-06)
+Root cause of "scan gives random garbage": `localAI.js` hardcoded invalid model `gemini-3.5-flash` (no such Gemini model exists) → every Gemini call 400'd → silently fell to Tesseract OCR + regex parser, which can't read multi-column table indents → hallucinated single-item output. Stale `node.exe` process also kept running old code after edits (fixed by restart).
+
+| Fix | File | Status |
+|---|---|---|
+| Model name `gemini-3.5-flash` → `gemini-2.0-flash` | `services/localAI.js:55`, `server.js:189` | ✅ done |
+| Claude (Anthropic) fallback tier when Gemini quota/key fails | `services/localAI.js` `callClaude()` | ✅ wired, needs `ANTHROPIC_API_KEY` in `.env` |
+| Ollama local text structuring (qwen) — no-key fallback | `services/localAI.js` `callOllama()` | ✅ wired, tested working |
+| Ollama local vision (llava) — reads image direct, no key | `services/localAI.js` `callOllamaVision()` | ✅ wired, model pulled, tested working |
+| PaddleOCR PP-Structure table recognition — **ABANDONED** | n/a, all files removed | ❌ tried 3 paddlepaddle versions (3.3.1, 2.6.2, 3.0.0) against paddleocr 3.7.0/paddlex — every combo crashes inside paddle's C++ inference engine (PIR/oneDNN attribute errors), not a config issue, a broken Windows CPU build. Not worth further time. |
+
+Full fallback chain (image scan): **Gemini → Ollama vision (llava) → Tesseract OCR + regex parser (last resort)**.
+
+Gemini keys tested: multiple projects/keys all hit `quota: 0` (free tier) or `401 invalid auth` (key format `AQ.` looks like Vertex OAuth cred, not AI-Studio key) — account-level gate, not a per-project issue. Needs billing enabled or stays on local fallback chain.
+
+Still open: confirm frontend timeout is long enough for local model inference (llava can take 30-90s on CPU) — this is the current suspected reason real scans still fail in UI even though backend chain works standalone (verified via direct script test).
+
+## Digit-only OCR Pass — DONE (2026-07-06)
+Real handwritten qty on paper indents missed almost entirely (synthetic tests used printed
+digits, easy for Tesseract; real form has pen handwriting). Fixed: `runTesseract()` switched
+to `Tesseract.createWorker()` + `output:{blocks:true}` for line bounding boxes, added
+`runDigitTesseract()` (digit-only whitelist second pass) + `findDigitLineNear()` (vertical
+row-band cross-reference, position not text). Regression-tested on synthetic 47-row form:
+34→43 "ok" rows, no regression. Real-world confirmation pending user rescan.
+
+## Gap Analysis + Governance Fixes — DONE (2026-07-09/10)
+MD-level audit across purchase/store/department flows — 42 clauses found (CONFIRMED code gaps
++ POLICY items), full list in `docs/workflows/gap-analysis.md`, department flow doc in
+`docs/workflows/inventory-flow.md`, phase plan in `docs/architecture/roadmap.md` Phase 8-11.
+
+| Fix | File | Status |
+|---|---|---|
+| Anomaly WhatsApp alert admin-only → admin + store manager | `cron/anomalyDetector.js`, `.env` `STORE_MANAGER_WHATSAPP_NUMBER` | ✅ done |
+| `anomalyDetector.js` had zero Kafka publish (audit-trail gap) | `cron/anomalyDetector.js` — now publishes `issuance-events` / `issuance.anomaly.nightly` | ✅ done |
+
+**Phase 8-10 + most of Phase 11 — CONFIRMED FIXED 2026-07-11** (code was already
+ahead of these docs — double-issuance guard, PO-vs-GRN qty cap, row locks,
+transfer shortfall/zero-qty guard, dupe-invoice check, invoice tolerance,
+expiry exclusion, temp log, rejected-qty field, audit trail, returns flow,
+budget cap, PO escalation cron, vendor-rating wiring, cycle-count, ghost-draw
+linkage — all verified present in code, see `docs/architecture/roadmap.md`
+Phase 8-11 for file:line evidence).
+
+**Still genuinely open:** gap #37 (manual roles.md segregation-of-duty
+read-through) + pure-POLICY/SOP items in `docs/workflows/gap-analysis.md`
+(need hotel MD/finance sign-off, not code).
+
+**Menu/recipe seed — DONE (2026-07-11):** pulled full 255-dish Hotel Kapila
+menu live from hotelkapila.in, seeded `recipes`+`recipe_items` (232 recipes,
+843 ingredient rows, 19 category-level templates) via
+`20260711000000_seed_full_menu_recipes.js` — feeds existing
+`smartAutofill()`/`getRecommendations()` in `indentController.js`. Docs:
+`docs/menu/dish-catalog.md`, `recipe-estimates.md`, `sample-indent.md`.
+
 ## Notes
 - NOT git-committed yet — working tree dirty.
 - Phase 1/2 proven via Playwright regression (6/6 green).
 - Phase 3/4 verified via Gemini test script + frontend build.
+- 2026-07-10: gap-analysis + kafka-sync fixes not yet Playwright/manually re-verified — logic-
+  only changes (cron file), no frontend surface to test.

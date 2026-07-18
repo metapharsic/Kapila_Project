@@ -1,18 +1,19 @@
-require("dotenv").config();
+import dotenv from "dotenv";
+dotenv.config();
 
 if (!process.env.JWT_SECRET) {
   console.error("CRITICAL: JWT_SECRET environment variable is missing.");
   process.exit(1);
 }
-const express      = require("express");
-const cors         = require("cors");
-const cookieParser = require("cookie-parser");
-const helmet       = require("helmet");
-const compression  = require("compression");
-const errorHandler = require("./middleware/errorHandler");
-const { authenticate } = require("./middleware/auth");
-const { checkAIHealth } = require("./services/localAI");
-const promClient = require("prom-client");
+import express, { Request, Response, NextFunction } from "express";
+import cors from "cors";
+import cookieParser from "cookie-parser";
+import helmet from "helmet";
+import compression from "compression";
+import errorHandler from "./middleware/errorHandler";
+import { authenticate } from "./middleware/auth";
+import { checkAIHealth } from "./services/localAI";
+import promClient from "prom-client";
 
 const app = express();
 app.use(helmet());
@@ -33,25 +34,25 @@ const httpDuration = new promClient.Histogram({
   help: "HTTP request duration in seconds",
   labelNames: ["method", "route", "status"],
 });
-app.use((req, res, next) => {
+app.use((req: Request, res: Response, next: NextFunction) => {
   const end = httpDuration.startTimer();
   res.on("finish", () => end({ method: req.method, route: req.route?.path || req.path, status: res.statusCode }));
   next();
 });
-app.get("/metrics", async (req, res) => {
+app.get("/metrics", async (req: Request, res: Response) => {
   res.set("Content-Type", promClient.register.contentType);
   res.end(await promClient.register.metrics());
 });
 
 app.use("/api/auth", require("./routes/auth"));
-app.get("/api/health", (req, res) => res.json({ ok: true }));
+app.get("/api/health", (req: Request, res: Response) => res.json({ ok: true }));
 
 const { verifyAccessToken } = require("./services/authService");
 const { getUserAuthContext } = require("./services/permissionService");
 const db = require("./db");
 const issuanceController = require("./controllers/issuanceController");
 
-app.post("/api/store-issuance/auto-issue", async (req, res, next) => {
+app.post("/api/store-issuance/auto-issue", async (req: any, res: Response, next: NextFunction) => {
   try {
     let data = req.body;
     if (typeof data === "string") {
@@ -123,12 +124,16 @@ app.use("/api/issuances",  require("./routes/issuances"));
 app.use("/api/production", require("./routes/production"));
 app.use("/api/leftovers",  require("./routes/leftovers"));
 app.use("/api/dashboard",  require("./routes/dashboard"));
+app.use("/api/analytics",  require("./routes/analyticsRoutes"));
+app.use("/api/ai",         require("./routes/aiRoutes"));
 app.use("/api/search",     require("./routes/search"));
 app.use("/api/anomalies",  require("./routes/anomalyRoutes"));
 app.use("/api/notifications", require("./routes/notificationRoutes"));
 app.use("/api/approvals",   require("./routes/approvalRoutes"));
 app.use("/api/scan",       require("./routes/scan"));
 app.use("/api/handoffs",   require("./routes/handoffRoutes"));
+app.use("/api/temperature-logs", require("./routes/temperatureLogs"));
+app.use("/api/returns", require("./routes/returnRoutes"));
 app.use("/api/suppliers",       require("./routes/suppliers"));
 app.use("/api/departments",     require("./routes/departments"));
 app.use("/api/purchase-orders", require("./routes/purchaseOrders"));
@@ -140,10 +145,10 @@ app.use("/api/approved-delivery", require("./routes/approvedDelivery"));
 app.use("/api/chef-stats",  require("./routes/chefStats"));
 app.use("/api/production-plans", require("./routes/productionPlans"));
 app.use("/api/audits",          require("./routes/audits"));
-app.use("/api",                 require("./routes/recipes"));
+app.use("/api/recipes",         require("./routes/recipes"));
 
 // AI health check — tells the frontend if Gemini API is configured
-app.get("/api/ai-health", authenticate, async (req, res) => {
+app.get("/api/ai-health", authenticate, async (req: Request, res: Response) => {
   const status = await checkAIHealth();
   res.status(status.ok ? 200 : 503).json(status);
 });
@@ -151,7 +156,7 @@ app.get("/api/ai-health", authenticate, async (req, res) => {
 // Kafka health check — surfaces broker connectivity so admin can see the
 // "silent single point of failure" instead of just wondering why auto-PO
 // drafting stopped.
-app.get("/api/kafka-health", authenticate, async (req, res) => {
+app.get("/api/kafka-health", authenticate, async (req: Request, res: Response) => {
   const { isHealthy, ensureConnected } = require("./services/kafkaProducer");
   const ok = isHealthy() || (await ensureConnected());
   res.status(ok ? 200 : 503).json({ ok, broker: process.env.KAFKA_BROKER || "localhost:9092" });
@@ -170,7 +175,7 @@ app.listen(PORT, async () => {
     } else {
       console.log("✅ DB schema up to date");
     }
-  } catch (e) {
+  } catch (e: any) {
     console.error("❌ Migration failed on startup:", e.message);
   }
 
@@ -181,19 +186,19 @@ app.listen(PORT, async () => {
   // Eagerly connect the producer at boot instead of lazily on first publish —
   // the very first stock/indent mutation broadcasts immediately, no cold-connect lag.
   require("./services/kafkaProducer").ensureConnected()
-    .then((ok) => console.log(ok ? "✅ Kafka producer connected" : "⚠️  Kafka producer not connected yet (broker may still be starting)"));
+    .then((ok: boolean) => console.log(ok ? "✅ Kafka producer connected" : "⚠️  Kafka producer not connected yet (broker may still be starting)"));
 
   // Check AI health on startup
   const aiHealth = await checkAIHealth();
   if (aiHealth.ok) {
-    console.log(`✅ Gemini API ready (model: gemini-3.5-flash)`);
+    console.log(`✅ Gemini API ready (model: gemini-2.0-flash)`);
   } else {
     console.warn(`⚠️  Gemini API not ready: ${aiHealth.reason}`);
     console.warn(`   Scan and text-parse features will be unavailable until a key is provided.`);
   }
 
   // Predictive stockout scan on boot
-  require("./cron/predictiveStockout")().catch((e) => console.error("Predictive stockout boot scan failed:", e.message));
+  require("./cron/predictiveStockout")().catch((e: any) => console.error("Predictive stockout boot scan failed:", e.message));
 });
 
 // Schedule Anomaly Detection (runs every night at 2:00 AM)
@@ -233,13 +238,19 @@ cron.schedule('0 6 * * *', () => {
 // Escalate approvals stuck pending too long (e.g. store manager unreachable) to Admin
 const escalateStaleApprovals = require('./cron/approvalEscalation');
 cron.schedule('*/30 * * * *', () => {
-  escalateStaleApprovals().catch((e) => console.error('[CRON] Approval escalation failed:', e.message));
+  escalateStaleApprovals().catch((e: any) => console.error('[CRON] Approval escalation failed:', e.message));
 });
 
 // Escalate indents approved but never issued — SM at 2h, Admin at 8h
 const escalateStaleIndents = require('./cron/staleIndentEscalation');
 cron.schedule('*/30 * * * *', () => {
-  escalateStaleIndents().catch((e) => console.error('[CRON] Stale indent escalation failed:', e.message));
+  escalateStaleIndents().catch((e: any) => console.error('[CRON] Stale indent escalation failed:', e.message));
+});
+
+// Escalate Purchase Orders pending approval too long — SM at 2h, Admin at 8h
+const escalateStalePOs = require('./cron/stalePoEscalation');
+cron.schedule('*/30 * * * *', () => {
+  escalateStalePOs().catch((e: any) => console.error('[CRON] Stale PO escalation failed:', e.message));
 });
 
 // Alert Admin if Kafka has been unreachable — auto-PO drafting depends on it
@@ -265,6 +276,5 @@ cron.schedule('*/5 * * * *', async () => {
     } else if (ok && kafkaWasDown) {
       kafkaWasDown = false;
     }
-  } catch (e) { console.error('[CRON] Kafka health check failed:', e.message); }
+  } catch (e: any) { console.error('[CRON] Kafka health check failed:', e.message); }
 });
-

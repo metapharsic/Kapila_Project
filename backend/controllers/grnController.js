@@ -1,5 +1,6 @@
 const db = require("../db");
 const { publish } = require("../services/kafkaProducer");
+const { auditLog } = require("../services/auditService");
 
 // Helper to generate a unique GRN number: GRN-YYYYMMDD-XXXX
 async function generateGRNNumber(dateStr) {
@@ -89,6 +90,16 @@ async function create(req, res, next) {
       return res.status(400).json({ success: false, error: "Supplier not found." });
     }
 
+    if (invoice_no) {
+      const existing = await db("goods_receipt_notes")
+        .where("supplier_id", supplier_id)
+        .andWhereRaw("LOWER(invoice_no) = LOWER(?)", [invoice_no.trim()])
+        .first();
+      if (existing) {
+        return res.status(400).json({ success: false, error: `Invoice number '${invoice_no}' has already been processed for this supplier (GRN #${existing.grn_number}).` });
+      }
+    }
+
     if (po_id) {
       const po = await db("purchase_orders").where("id", po_id).first();
       if (!po) {
@@ -105,6 +116,11 @@ async function create(req, res, next) {
     });
 
     const result = await db.transaction(async (trx) => {
+      let poItems = [];
+      if (po_id) {
+        poItems = await trx("purchase_order_items").where("po_id", po_id).forUpdate();
+      }
+
       // 1. Insert GRN header
       const [grn] = await trx("goods_receipt_notes")
         .insert({
@@ -122,6 +138,29 @@ async function create(req, res, next) {
       // 2. Insert GRN items and corresponding stock batches
       const savedItems = [];
       for (const it of items) {
+        if (po_id) {
+          const poItem = poItems.find(p => p.item_code === it.item_code || p.name.toLowerCase() === it.name.toLowerCase());
+          if (!poItem) {
+            throw new Error(`Item '${it.name || it.item_code}' is not part of Purchase Order #${po_id}.`);
+          }
+
+          // Qty Cap check
+          const prevReceived = await trx("goods_receipt_items")
+            .join("goods_receipt_notes", "goods_receipt_items.grn_id", "goods_receipt_notes.id")
+            .where("goods_receipt_notes.po_id", po_id)
+            .andWhere("goods_receipt_items.item_code", it.item_code)
+            .sum("goods_receipt_items.qty_received as total");
+          const totalPrev = parseFloat(prevReceived[0].total || 0);
+          const maxAllowed = parseFloat(poItem.qty);
+          if (totalPrev + parseFloat(it.qty_received) > maxAllowed) {
+            throw new Error(`Cannot receive ${it.qty_received} units for '${it.name}'. Total received so far would be ${totalPrev + parseFloat(it.qty_received)}, which exceeds PO ordered quantity of ${maxAllowed}.`);
+          }
+
+          // Landed Cost unit price variance check (10% tolerance)
+          if (parseFloat(it.unit_price) > parseFloat(poItem.unit_price) * 1.10) {
+            throw new Error(`Unit price for '${it.name}' (${it.unit_price}) exceeds PO price (${poItem.unit_price}) by more than 10% tolerance.`);
+          }
+        }
         const [savedItem] = await trx("goods_receipt_items")
           .insert({
             grn_id: grn.id,
@@ -178,6 +217,7 @@ async function create(req, res, next) {
 
     publish("grn-events", { type: "grn.create", id: result.id, grn_number: result.grn_number, total_amount: result.total_amount });
     publish("stock-events", { type: "stock.grn_receive", grn_id: result.id, items: result.items.map(i => ({ item_code: i.item_code, qty_accepted: i.qty_accepted })) });
+    await auditLog(req, { action: "grn.create", resource: "grn", resourceId: result.id, after: result });
     res.status(201).json({ success: true, data: result });
   } catch (err) {
     next(err);
@@ -207,6 +247,7 @@ async function remove(req, res, next) {
     });
 
     publish("grn-events", { type: "grn.delete", id: grn.id, grn_number: grn.grn_number });
+    await auditLog(req, { action: "grn.delete", resource: "grn", resourceId: grn.id, before: grn });
     res.json({ success: true, message: "Goods Receipt Note deleted and stock levels reversed successfully." });
   } catch (err) {
     next(err);

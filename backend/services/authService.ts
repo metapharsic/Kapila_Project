@@ -1,39 +1,44 @@
-const crypto = require("crypto");
-const jwt = require("jsonwebtoken");
-const db = require("../db");
-const { getUserAuthContext } = require("./permissionService");
+import crypto from "crypto";
+import jwt from "jsonwebtoken";
+import db from "../db";
+import { getUserAuthContext } from "./permissionService";
 
 const ACCESS_TTL = process.env.JWT_ACCESS_TTL || "15m";
 const REFRESH_DAYS = parseInt(process.env.REFRESH_TOKEN_DAYS || "7", 10);
 
-function jwtSecret() {
+function jwtSecret(): string {
   if (!process.env.JWT_SECRET) {
     throw new Error("FATAL: JWT_SECRET environment variable is missing.");
   }
   return process.env.JWT_SECRET;
 }
 
-function signAccessToken(user) {
+export function signAccessToken(user: any): string {
   return jwt.sign(
-    { sub: String(user.id), email: user.email, roles: user.roles.map((role) => role.key) },
+    { sub: String(user.id), email: user.email, roles: user.roles.map((role: any) => role.key) },
     jwtSecret(),
-    { expiresIn: ACCESS_TTL }
+    { expiresIn: ACCESS_TTL } as jwt.SignOptions
   );
 }
 
-function verifyAccessToken(token) {
+export function verifyAccessToken(token: string): any {
   return jwt.verify(token, jwtSecret());
 }
 
-function createOpaqueToken() {
+export function createOpaqueToken(): string {
   return crypto.randomBytes(48).toString("base64url");
 }
 
-function hashToken(token) {
+export function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
-async function issueRefreshToken(userId, req) {
+interface IssuedToken {
+  token: string;
+  expiresAt: Date;
+}
+
+export async function issueRefreshToken(userId: number, req: any): Promise<IssuedToken> {
   // DB-03: Cleanup expired tokens periodically to prevent unbound growth
   if (Math.random() < 0.1) {
     await db("refresh_tokens").where("expires_at", "<", new Date()).delete().catch(() => {});
@@ -51,7 +56,13 @@ async function issueRefreshToken(userId, req) {
   return { token, expiresAt };
 }
 
-async function rotateRefreshToken(token, req) {
+interface RotatedSession {
+  user: any;
+  accessToken: string;
+  refreshToken: string;
+}
+
+export async function rotateRefreshToken(token: string, req: any): Promise<RotatedSession> {
   const tokenHash = hashToken(token);
   const existing = await db("refresh_tokens")
     .where("token_hash", tokenHash)
@@ -72,7 +83,7 @@ async function rotateRefreshToken(token, req) {
   return { user, accessToken: signAccessToken(user), refreshToken: refresh.token };
 }
 
-async function revokeRefreshToken(token) {
+export async function revokeRefreshToken(token: string): Promise<void> {
   if (!token) return;
   await db("refresh_tokens")
     .where("token_hash", hashToken(token))
@@ -80,14 +91,21 @@ async function revokeRefreshToken(token) {
     .update({ revoked_at: db.fn.now() });
 }
 
-async function revokeUserRefreshTokens(userId) {
+export async function revokeUserRefreshTokens(userId: number): Promise<void> {
   await db("refresh_tokens")
     .where("user_id", userId)
     .whereNull("revoked_at")
     .update({ revoked_at: db.fn.now() });
 }
 
-function cookieOptions() {
+interface CookieSettings {
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: "strict" | "lax" | "none";
+  path: string;
+}
+
+export function cookieOptions(): CookieSettings {
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -96,7 +114,7 @@ function cookieOptions() {
   };
 }
 
-function publicUser(user) {
+export function publicUser(user: any): any {
   return {
     id: user.id,
     employee_code: user.employee_code,
@@ -111,14 +129,3 @@ function publicUser(user) {
     departments: user.departments,
   };
 }
-
-module.exports = {
-  signAccessToken,
-  verifyAccessToken,
-  issueRefreshToken,
-  rotateRefreshToken,
-  revokeRefreshToken,
-  revokeUserRefreshTokens,
-  cookieOptions,
-  publicUser,
-};

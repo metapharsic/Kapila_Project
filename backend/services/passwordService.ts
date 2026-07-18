@@ -1,8 +1,8 @@
-const bcrypt = require("bcryptjs");
+import bcrypt from "bcryptjs";
 
 const MIN_PASSWORD_LENGTH = 10;
 
-function validatePassword(password) {
+export function validatePassword(password: string): void {
   if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
     throw Object.assign(new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`), { status: 400 });
   }
@@ -11,13 +11,11 @@ function validatePassword(password) {
   }
 }
 
-async function hashPassword(password) {
+export async function hashPassword(password: string): Promise<string> {
   validatePassword(password);
   return bcrypt.hash(password, 12);
 }
 
-function comparePassword(password, hash) {
+export function comparePassword(password: string, hash: string): Promise<boolean> {
   return bcrypt.compare(password, hash);
 }
-
-module.exports = { hashPassword, comparePassword, validatePassword };

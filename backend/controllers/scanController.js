@@ -1,5 +1,5 @@
 const db = require("../db");
-const { ocrImage, structureWithOllama, scanImageStructured, transcribeAudio } = require("../services/localAI");
+const { structureWithOllama, scanImageStructured, transcribeAudio } = require("../services/localAI");
 const { fuzzyMatchBatch } = require("../services/fuzzyMatch");
 const { normalizeUnit, convertQty } = require("../utils/units");
 
@@ -50,19 +50,16 @@ async function scanIndent(req, res, next) {
       return res.status(400).json({ success: false, error: "image and mime_type are required." });
     }
 
-    // 1+2. Single-pass: OCR + structure the image in ONE Gemini call
-    const parsed = await scanImageStructured(image, mime_type, "indent");
+    // Pure-OCR pipeline: preprocess → Tesseract → regex parse → item-master
+    // fuzzy match → per-row confidence/status. Matching happens inside the service
+    // (fuzzyMatchBatch passed in to avoid a circular require).
+    const parsed = await scanImageStructured(image, mime_type, "indent", [], fuzzyMatchBatch);
 
     if (!parsed.items || !Array.isArray(parsed.items) || parsed.items.length === 0) {
       return res.status(422).json({ success: false, error: "No items could be extracted. Please check the image quality." });
     }
 
-    // 3. Enrich with item codes + canonicalize units to store availability
-    const names = parsed.items.map((it) => it.name.trim());
-    const fuzzyResults = names.length ? await fuzzyMatchBatch(names) : {};
-    const enrichedItems = await canonicalizeToStock(parsed.items, fuzzyResults);
-
-    // 3.5 Validate department
+    // Validate department against the real departments table.
     let finalDept = "SI-MEALS"; // Default safe fallback
     if (parsed.dept) {
       const deptExists = await db("departments").whereRaw("LOWER(name) = LOWER(?)", [parsed.dept.trim()]).first();
@@ -75,18 +72,18 @@ async function scanIndent(req, res, next) {
       success: true,
       data: {
         dept: finalDept,
-        items: enrichedItems.map((it) => ({
+        ocr_confidence: parsed.ocr_confidence,
+        items: parsed.items.map((it) => ({
           name: it.name,
           qty: it.qty,
           unit: it.unit || "pcs",
           item_code: it.item_code || "KPL-NEW",
-          original_unit: it.original_unit,   // set when qty was unit-converted
-          unit_mismatch: it.unit_mismatch,   // true when store person should verify
-          scanned_name: it.name,             // exact OCR text — needed to teach an alias on correction
-          match_via: it.match_via || null,   // "alias" | "exact" | "fuzzy" | null (unmatched)
+          scanned_name: it.scanned_name || it.name, // raw OCR text — teach an alias on correction
+          match_via: it.match_via || null,          // "alias" | "exact" | "fuzzy" | null (unmatched)
           suggested_name: it.suggested_name || null,
-          scanned_price: it.scanned_price || null,   // OCR-read price — fallback rate when unmatched
           confidence: it.confidence !== undefined ? it.confidence : 1.0,
+          status: it.status || "ok",                // "ok" | "verify" | "manual_review"
+          unit_mismatch: it.unit_mismatch || false,  // OCR line's unit disagreed with expected/template unit
         })),
       },
     });

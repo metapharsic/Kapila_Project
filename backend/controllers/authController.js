@@ -37,28 +37,51 @@ async function login(req, res, next) {
     await auditLog({ ...req, user }, { action: "auth.login", resource: "auth" });
     res.json({ success: true, data: { accessToken, user: publicUser(user) } });
 
-    // #18 login anomaly guard — flag a login at an hour this user has never
-    // logged in at before (needs >=5 prior logins for a stable pattern).
+    // #18 login anomaly guard — uses AI to analyze IP, User-Agent, and Hour patterns
     // Non-blocking, fires after the response so it never slows auth.
     (async () => {
       try {
-        const hour = new Date().getHours();
         const priors = await db("audit_logs")
           .where({ actor_user_id: userRow.id, action: "auth.login" })
-          .select(db.raw("EXTRACT(HOUR FROM created_at)::int AS h"));
-        if (priors.length >= 5) {
-          const seenHours = new Set(priors.map((p) => p.h));
-          if (!seenHours.has(hour)) {
+          .select("created_at", "ip_address", "user_agent")
+          .orderBy("created_at", "desc")
+          .limit(20);
+
+        if (priors.length >= 3) {
+          const currentLogin = {
+            hour: new Date().getHours(),
+            ip_address: req.ip || req.headers["x-forwarded-for"] || "127.0.0.1",
+            user_agent: req.headers["user-agent"] || "unknown"
+          };
+
+          const history = priors.map(p => ({
+            hour: new Date(p.created_at).getHours(),
+            ip_address: p.ip_address,
+            user_agent: p.user_agent
+          }));
+
+          const { checkLoginAnomalyAI } = require("../services/localAI");
+          const aiResult = await checkLoginAnomalyAI(history, currentLogin);
+
+          if (aiResult.is_anomaly) {
             const { publish } = require("../services/kafkaProducer");
             const { sendNotification } = require("./notificationController");
-            publish("stock-events", { type: "auth.login_anomaly", user_id: userRow.id, email: userRow.email, hour });
+            
+            publish("stock-events", { 
+              type: "auth.login_anomaly", 
+              user_id: userRow.id, 
+              email: userRow.email, 
+              reason: aiResult.reason,
+              confidence: aiResult.confidence 
+            });
+
             await sendNotification({
               recipient_role_id: 1,
-              title: `Unusual login hour — ${userRow.email}`,
-              message: `Login at ${hour}:00, an hour this user has never logged in at before (${priors.length} prior logins).`,
+              title: `AI Security Warning: Unusual Login — ${userRow.email}`,
+              message: `${aiResult.reason} (Confidence: ${aiResult.confidence}%)`,
               type: "login_anomaly",
               severity: "warning",
-              metadata: { user_id: userRow.id, hour },
+              metadata: { user_id: userRow.id, aiResult },
             });
           }
         }

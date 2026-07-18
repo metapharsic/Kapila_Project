@@ -1,6 +1,34 @@
-const db = require("../db");
+import db from "../db";
 
-async function getUserAuthContext(userId) {
+export interface Role {
+  id: number;
+  key: string;
+  name: string;
+}
+
+export interface Department {
+  id: number;
+  name: string;
+  code: string;
+}
+
+export interface UserAuthContext {
+  id: number;
+  employee_code: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  is_active: boolean;
+  must_change_password: boolean;
+  last_login_at: string | null;
+  roles: Role[];
+  permissions: string[];
+  departments: Department[];
+  isAdmin: boolean;
+  isManager: boolean;
+}
+
+export async function getUserAuthContext(userId: number): Promise<UserAuthContext | null> {
   const user = await db("users")
     .select("id", "employee_code", "name", "email", "phone", "is_active", "must_change_password", "last_login_at")
     .where("id", userId)
@@ -32,22 +60,22 @@ async function getUserAuthContext(userId) {
     roles,
     permissions,
     departments,
-    isAdmin: roles.some((role) => role.key === "admin"),
-    isManager: roles.some((role) => role.key === "manager" || role.key === "store_manager"),
+    isAdmin: roles.some((role: Role) => role.key === "admin"),
+    isManager: roles.some((role: Role) => role.key === "manager" || role.key === "store_manager"),
   };
 }
 
-function hasPermission(user, permission) {
+export function hasPermission(user: any, permission: string): boolean {
   if (!user || !permission) return false;
   if (user.isAdmin) return true;
   const permissions = user.permissions instanceof Set ? user.permissions : new Set(user.permissions || []);
   return permissions.has(permission);
 }
 
-async function getDepartmentNames(user) {
+export async function getDepartmentNames(user: any): Promise<string[] | null> {
   if (!user || user.isAdmin) return null;
   if (user.departments && user.departments.length > 0) {
-    return user.departments.map((dept) => dept.name);
+    return user.departments.map((dept: any) => dept.name);
   }
   const assigned = await db("departments")
     .join("user_departments", "user_departments.department_id", "departments.id")
@@ -60,30 +88,23 @@ async function getDepartmentNames(user) {
   return db("departments").pluck("name");
 }
 
-async function assertDepartmentAccess(user, deptName) {
+export async function assertDepartmentAccess(user: any, deptName: string | null | undefined): Promise<void> {
   if (!deptName || user?.isAdmin || user?.isManager) return;
   const departmentNames = await getDepartmentNames(user);
+  if (!departmentNames) return;
   const allowed = departmentNames.some((name) => name.toLowerCase() === String(deptName).toLowerCase());
   if (!allowed) {
     throw Object.assign(new Error("Department access denied."), { status: 403 });
   }
 }
 
-async function applyDepartmentScope(query, user, column = "dept") {
+export async function applyDepartmentScope(query: any, user: any, column: string = "dept"): Promise<any> {
   if (!user || user.isAdmin || user.isManager) return query;
   const departmentNames = await getDepartmentNames(user);
-  if (!departmentNames.length) {
+  if (!departmentNames || !departmentNames.length) {
     query.whereRaw("1 = 0");
     return query;
   }
   query.whereIn(column, departmentNames);
   return query;
 }
-
-module.exports = {
-  getUserAuthContext,
-  hasPermission,
-  getDepartmentNames,
-  assertDepartmentAccess,
-  applyDepartmentScope,
-};

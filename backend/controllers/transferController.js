@@ -74,6 +74,13 @@ async function create(req, res, next) {
     if (!items || items.length === 0)
       return res.status(400).json({ success: false, error: "At least one item required." });
 
+    for (const it of items) {
+      const qty = parseFloat(it.qty);
+      if (isNaN(qty) || qty <= 0) {
+        return res.status(400).json({ success: false, error: `Invalid quantity for item '${it.name || it.item_code}': must be greater than zero.` });
+      }
+    }
+
     if (!req.user.isAdmin) {
       const deptNames = await getDepartmentNames(req.user);
       const hasFrom = deptNames.some(d => d.toLowerCase() === (from_location || "Store").toLowerCase());
@@ -136,9 +143,16 @@ async function accept(req, res, next) {
         const batches = await trx("stock")
           .where("item_code", it.item_code)
           .where("remaining", ">", 0)
-          .orderBy("date", "asc").orderBy("id", "asc");
+          .orderBy("date", "asc")
+          .orderBy("id", "asc")
+          .forUpdate();
 
         let toDeduct = parseFloat(it.qty);
+        const totalAvailable = batches.reduce((sum, b) => sum + parseFloat(b.remaining), 0);
+        if (totalAvailable < toDeduct) {
+          throw new Error(`Insufficient stock for transfer item '${it.name || it.item_code}'. Requested: ${toDeduct}, Available: ${totalAvailable}`);
+        }
+
         for (const batch of batches) {
           if (toDeduct <= 0) break;
           const deduction = Math.min(parseFloat(batch.remaining), toDeduct);

@@ -133,6 +133,7 @@ async function overview(req, res, next) {
       const cost_per_plate = total_plates > 0 ? parseFloat((estimated_cost / total_plates).toFixed(2)) : 0.0;
       const waste_rate_pct = total_plates > 0 ? parseFloat(((total_leftover_qty / total_plates) * 100).toFixed(1)) : 0.0;
       const avg_daily_plates = distinct_production_days > 0 ? parseFloat((total_plates / distinct_production_days).toFixed(1)) : 0.0;
+      const efficiency_score = Math.max(0, Math.min(100, Math.round(100 - (waste_rate_pct * 2) - (total_anomalies * 10))));
       return {
         dept_id: d.id,
         dept_name: d.name,
@@ -150,7 +151,8 @@ async function overview(req, res, next) {
         waste_rate_pct,
         estimated_cost: parseFloat(estimated_cost.toFixed(2)),
         cost_per_plate,
-        avg_daily_plates
+        avg_daily_plates,
+        efficiency_score
       };
     });
 
@@ -257,6 +259,7 @@ async function detail(req, res, next) {
     const cost_per_plate = total_plates > 0 ? parseFloat((estimated_cost / total_plates).toFixed(2)) : 0.0;
     const waste_rate_pct = total_plates > 0 ? parseFloat(((total_leftover_qty / total_plates) * 100).toFixed(1)) : 0.0;
     const avg_daily_plates = distinct_production_days > 0 ? parseFloat((total_plates / distinct_production_days).toFixed(1)) : 0.0;
+    const efficiency_score = Math.max(0, Math.min(100, Math.round(100 - (waste_rate_pct * 2) - (total_anomalies * 10))));
 
     const summary = {
       total_indents,
@@ -271,7 +274,8 @@ async function detail(req, res, next) {
       waste_rate_pct,
       estimated_cost: parseFloat(estimated_cost.toFixed(2)),
       cost_per_plate,
-      avg_daily_plates
+      avg_daily_plates,
+      efficiency_score
     };
 
     // 2. Material Breakdown
@@ -422,4 +426,93 @@ async function detail(req, res, next) {
   }
 }
 
-module.exports = { overview, detail };
+async function wastage(req, res, next) {
+  try {
+    const { dept, date_from, date_to } = req.query;
+    if (!dept) {
+      return res.status(400).json({ success: false, error: "department is required." });
+    }
+
+    const from = date_from || new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    const to = date_to || new Date().toISOString().slice(0, 10);
+
+    await assertDepartmentAccess(req.user, dept);
+
+    // 1. Get all production logs in this date range
+    const productions = await db("production")
+      .where("dept", dept)
+      .whereBetween("date", [from, to]);
+
+    // 2. Compute theoretical ingredient needs
+    const theoreticalUse = {};
+    for (const prod of productions) {
+      const recipe = await db("recipes")
+        .whereRaw("LOWER(name) = LOWER(?)", [prod.item_name.trim()])
+        .first();
+
+      if (recipe) {
+        const recipeItems = await db("recipe_items").where("recipe_id", recipe.id);
+        for (const ri of recipeItems) {
+          const key = ri.item_code || ri.name.toLowerCase();
+          if (!theoreticalUse[key]) {
+            theoreticalUse[key] = {
+              item_code: ri.item_code,
+              name: ri.name,
+              unit: ri.unit,
+              qty: 0
+            };
+          }
+          const plates = parseFloat(prod.portions_produced || prod.qty_produced || 0);
+          theoreticalUse[key].qty += plates * parseFloat(ri.qty);
+        }
+      }
+    }
+
+    // 3. Get total actual issued quantities in this range
+    const issuances = await db("issuance_items")
+      .join("issuances", "issuance_items.issuance_id", "issuances.id")
+      .where("issuances.dept", dept)
+      .whereBetween("issuances.date", [from, to])
+      .select("issuance_items.item_code", "issuance_items.name")
+      .sum("issuance_items.issued as total_issued")
+      .groupBy("issuance_items.item_code", "issuance_items.name");
+
+    // 4. Get total leftovers in this range
+    const leftovers = await db("leftovers")
+      .where("dept", dept)
+      .whereBetween("date", [from, to])
+      .select("item_code", "name")
+      .sum("qty as total_leftover")
+      .groupBy("item_code", "name");
+
+    const leftoverMap = new Map(leftovers.map(l => [l.item_code || l.name.toLowerCase(), parseFloat(l.total_leftover || 0)]));
+
+    // Combine them into a wastage report
+    const report = issuances.map(row => {
+      const key = row.item_code || row.name.toLowerCase();
+      const actualIssued = parseFloat(row.total_issued || 0);
+      const leftover = leftoverMap.get(key) || 0;
+      const theoreticalNeeded = theoreticalUse[key] ? theoreticalUse[key].qty : 0;
+
+      // Actual consumed = Issued - Leftover
+      const actualConsumed = Math.max(0, actualIssued - leftover);
+      // Wastage = Actual Consumed - Theoretical Needed
+      const wastage = Math.max(0, actualConsumed - theoreticalNeeded);
+
+      return {
+        item_code: row.item_code,
+        name: row.name,
+        actual_issued: actualIssued,
+        leftover_carried_forward: leftover,
+        actual_consumed: actualConsumed,
+        theoretical_needed: theoreticalNeeded,
+        wastage,
+        wastage_percentage: actualConsumed > 0 ? (wastage / actualConsumed) * 100 : 0
+      };
+    });
+
+    res.json({ success: true, data: report });
+  } catch (err) { next(err); }
+}
+
+module.exports = { overview, detail, wastage };

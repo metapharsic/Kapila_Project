@@ -50,6 +50,12 @@ never break a mutation.
   resubscribes on connect, doesn't pick up new topics live).
 - Reused `issuance-events` topic with a new `type: "issuance.anomaly"` for the real-time
   anomaly hook — deliberately avoided a second new-topic restart risk in the same session.
+- 2026-07-10: `cron/anomalyDetector.js` (nightly 7-day-baseline spike scan) had zero Kafka
+  publish — DB insert + WhatsApp only, broke the audit-trail pattern every other mutation
+  follows (found during gap-analysis governance review, see `docs/workflows/gap-analysis.md`
+  #11-12). Fixed: publishes `issuance-events` with `type: "issuance.anomaly.nightly"` after
+  each new alert insert, `recipients_notified` count included. Reused existing topic again,
+  no consumer restart needed.
 - Verified broadcast end-to-end after every single feature via timestamp-windowed
   `kafka_event_log` queries (`WHERE produced_at > NOW() - INTERVAL 'N minutes'`) — never
   trusted DB row existence alone as proof of broadcast.

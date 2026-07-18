@@ -8,6 +8,7 @@ router.get("/",  requirePermission("issuances.view"), paginate(["date", "created
 router.get("/bulk-preview", requirePermission("issuances.create"), ctrl.bulkPreview);
 router.post("/bulk-issue", requirePermission("issuances.create"), ctrl.bulkIssue);
 router.post("/", requirePermission("issuances.create"), validate("issuance"), ctrl.create);
+router.post("/validate-photo", requirePermission("issuances.create"), ctrl.validatePhoto);
 router.delete("/:id", requirePermission("issuances.delete"), ctrl.remove);
 
 module.exports = router;

@@ -1,6 +1,17 @@
-const db = require("../db");
+import db from "../db";
 
-async function auditLog(req, entry) {
+export interface AuditLogEntry {
+  action: string;
+  resource: string;
+  resourceId?: number | string;
+  departmentId?: number | string;
+  departmentName?: string;
+  before?: any;
+  after?: any;
+  metadata?: any;
+}
+
+export async function auditLog(req: any, entry: AuditLogEntry): Promise<void> {
   try {
     await db("audit_logs").insert({
       actor_user_id: req.user?.id || null,
@@ -16,9 +27,7 @@ async function auditLog(req, entry) {
       ip_address: req.ip || null,
       user_agent: req.get?.("user-agent") || null,
     });
-  } catch (err) {
+  } catch (err: any) {
     console.error("Audit log failed:", err.message);
   }
 }
-
-module.exports = { auditLog };
